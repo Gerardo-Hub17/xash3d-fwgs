@@ -1430,6 +1430,13 @@ static void CreateEntitiesInRestoreList( SAVERESTOREDATA *pSaveData, int levelMa
 					SV_InitEdict( pent );
 					pent = SV_CreateNamedEntity( pent, pTable->classname );
 				}
+				else if( pTable->id > 1 && pTable->id < svs.maxclients + 1 && svs.maxclients > 1 )
+				{
+					// co-op: players 2 and up (split screen, remote) are not carried over, they join
+					// the new level on their own and the game puts them next to player 1. A copy
+					// restored here would be an empty player with no client behind it
+					pent = NULL;
+				}
 				else if(( pTable->id > 0 ) && ( pTable->id < svs.maxclients + 1 ))
 				{
 					edict_t	*ed = SV_EdictNum( pTable->id );
@@ -1979,6 +1986,9 @@ static void LoadAdjacentEnts( const char *pOldLevel, const char *pLandmarkName )
 			}
 
 			if( flags ) movedCount = CreateEntityTransitionList( pSaveData, flags );
+
+			if( svs.maxclients > 1 )
+				Con_Printf( "[COOP] from %s: %d entities carried to %s\n", currentLevelData.levelList[i].mapName, movedCount, sv.name );
 
 			// if ents were moved, rewrite entity table to save file
 			if( movedCount )

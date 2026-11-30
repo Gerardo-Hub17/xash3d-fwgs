@@ -1141,6 +1141,21 @@ and the map the leader is going to in coop_map, then runs coop_save.
 #define COOP_BLOB	1024
 
 static CVAR_DEFINE_AUTO( wii_coop_slot, "1", FCVAR_ARCHIVE, "co-op campaign save slot (1 to 3)" );
+static CVAR_DEFINE_AUTO( sv_coop_smooth, "1", 0, "co-op: levels change with landmark transitions like the single player game (0 = classic changelevel)" );
+
+/*
+=============
+SV_CoopSmooth
+
+true when a level change of this game may carry things over (the monsters, the
+tram, the player at the landmark). Multiplayer always disabled it; the co-op
+campaign is the single player game with more players, so it keeps it
+=============
+*/
+qboolean SV_CoopSmooth( void )
+{
+	return coop.value && svs.maxclients > 1 && sv_coop_smooth.value;
+}
 
 static int SV_CoopSlotOf( int slot )
 {
@@ -1418,6 +1433,7 @@ void SV_CoopInit( void )
 	int i;
 
 	Cvar_RegisterVariable( &wii_coop_slot );
+	Cvar_RegisterVariable( &sv_coop_smooth );
 
 	// what the players carry: plain text the game dll writes and reads, never archived
 	Cvar_Get( "coop_map", "", 0, "map of the co-op campaign (game dll -> engine)" );

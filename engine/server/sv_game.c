@@ -775,7 +775,16 @@ void SV_QueueChangeLevel( const char *level, const char *landname )
 	}
 
 	if( svs.maxclients > 1 )
-		smooth = false; // multiplayer doesn't support smooth transition
+	{
+		// multiplayer doesn't support smooth transition, the co-op campaign does: the tram
+		// of the first levels carries its passengers (the policeman) to the next map
+		if( SV_CoopSmooth( ))
+		{
+			if( smooth )
+				Con_Printf( "[COOP] smooth changelevel to %s at landmark %s\n", mapname, landname );
+		}
+		else smooth = false;
+	}
 
 	if( smooth && !Q_stricmp( sv.name, level ))
 	{
