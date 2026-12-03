@@ -151,6 +151,9 @@ static CVAR_DEFINE_AUTO( wii_split_set1, "35 16 100 100 35 100 0", FCVAR_ARCHIVE
 static CVAR_DEFINE_AUTO( wii_split_set2, "35 16 100 100 35 100 0", FCVAR_ARCHIVE, "split screen player 3 settings (internal)" );
 static CVAR_DEFINE_AUTO( wii_split_set3, "35 16 100 100 35 100 0", FCVAR_ARCHIVE, "split screen player 4 settings (internal)" );
 
+// the colours the lobby gave to its four cards: "top bottom" of each one (0-255, the hue of the shirt and the pants)
+static CVAR_DEFINE_AUTO( wii_split_colors, "20 20 170 170 85 85 215 215", FCVAR_ARCHIVE, "split screen lobby: shirt and pants hue of each player card (internal)" );
+
 static convar_t *const ui_cfgvars[] = { NULL, &wii_split_set1, &wii_split_set2, &wii_split_set3 };
 
 static int ui_cfg[SPLIT_MAX_PLAYERS][ROW_COUNT]; // percent, for players 2-4
@@ -1461,6 +1464,9 @@ typedef struct
 	unsigned	prev;
 	double		repeat;
 	int		deny;		// frames left of the "can't use this controller" message
+	qboolean	coloring;	// choosing the colours (A from the character, A again says "ready")
+	int		hue[2];		// shirt and pants, 0-255
+	int		crow;		// colour row being changed: 0 shirt, 1 pants
 } lobby_player_t;
 
 static struct
@@ -1481,7 +1487,7 @@ static struct
 	qboolean	fresh;		// start a new campaign even if the slot has a save
 	qboolean	slothas[SV_COOP_SLOTS];
 	char		slotmap[SV_COOP_SLOTS][48];
-	double		deltime;	// B pressed once to delete the slot: the second press has to come before this
+	double		deltime;	// B pressed to delete the slot: A has to confirm before this
 	double		delshow;	// "slot deleted" message until
 } lobby;
 
@@ -1493,6 +1499,122 @@ qboolean CL_SplitLobbyActive( void )
 static int Lobby_Cmp( const void *a, const void *b )
 {
 	return Q_stricmp((const char *)a, (const char *)b );
+}
+
+// the colour a hue (0-255) gives to a model: the same calculation the engine does when it paints
+// the shirt and the pants (Image_PaletteHueReplace), at full value and saturation
+static void Lobby_HueRGB( int hue255, int *r, int *g, int *b )
+{
+	const float hue = bound( 0, hue255, 255 ) * ( 360.0f / 255.0f );
+	float fr, fg, fb;
+
+	if( hue <= 120.0f )
+	{
+		fb = 0.0f;
+
+		if( hue < 60.0f )
+		{
+			fr = 1.0f;
+			fg = hue / ( 120.0f - hue );
+		}
+		else
+		{
+			fg = 1.0f;
+			fr = ( 120.0f - hue ) / hue;
+		}
+	}
+	else if( hue <= 240.0f )
+	{
+		fr = 0.0f;
+
+		if( hue < 180.0f )
+		{
+			fg = 1.0f;
+			fb = ( hue - 120.0f ) / ( 240.0f - hue );
+		}
+		else
+		{
+			fb = 1.0f;
+			fg = ( 240.0f - hue ) / ( hue - 120.0f );
+		}
+	}
+	else
+	{
+		fg = 0.0f;
+
+		if( hue < 300.0f )
+		{
+			fb = 1.0f;
+			fr = ( hue - 240.0f ) / ( 360.0f - hue );
+		}
+		else
+		{
+			fr = 1.0f;
+			fb = ( 360.0f - hue ) / ( hue - 240.0f );
+		}
+	}
+
+	*r = (int)( bound( 0.0f, fr, 1.0f ) * 255.0f );
+	*g = (int)( bound( 0.0f, fg, 1.0f ) * 255.0f );
+	*b = (int)( bound( 0.0f, fb, 1.0f ) * 255.0f );
+}
+
+// the card of a player: what he is going to wear, as two squares (shirt, pants)
+static void Lobby_DrawSwatches( const lobby_player_t *p, int cx, int y, int size )
+{
+	int r, g, b, row;
+
+	for( row = 0; row < 2; row++ )
+	{
+		const int x = cx - size - 2 + row * ( size + 4 );
+
+		Lobby_HueRGB( p->hue[row], &r, &g, &b );
+		CL_SplitFill( x - 1, y - 1, size + 2, size + 2, 255, 255, 255, 255 );
+		CL_SplitFill( x, y, size, size, r, g, b, 255 );
+	}
+}
+
+// the colour step of a card: a strip with every hue for the shirt and another for the pants, the
+// marker shows the one chosen and the numbers are the colour it gives
+static void Lobby_DrawColors( const lobby_player_t *p, int x, int y, int w, int th )
+{
+	static const char *names[2] = { "Camisa", "Pantalon" };
+	const int sx = x + 8, sw = w - 16, bh = Q_max( 8, th / 2 + 2 ), segs = 32;
+	char text[48];
+	int row, seg, r, g, b;
+
+	UI_TextCenter( x + w / 2, y, "COLOR", 160, 200, 255 );
+	y += th + 8;
+
+	for( row = 0; row < 2; row++ )
+	{
+		const qboolean sel = p->crow == row;
+		int mx;
+
+		Q_snprintf( text, sizeof( text ), sel ? "< %s >" : "%s", names[row] );
+		UI_TextCenter( x + w / 2, y, text, sel ? 255 : 150, sel ? 255 : 150, sel ? 120 : 150 );
+		y += th + 4;
+
+		for( seg = 0; seg < segs; seg++ )
+		{
+			const int x0 = sx + sw * seg / segs, x1 = sx + sw * ( seg + 1 ) / segs;
+
+			Lobby_HueRGB( seg * 255 / ( segs - 1 ), &r, &g, &b );
+			CL_SplitFill( x0, y, Q_max( 1, x1 - x0 ), bh, r, g, b, 255 );
+		}
+
+		mx = sx + (int)( sw * ( p->hue[row] / 255.0f ));
+		CL_SplitFill( mx - 2, y - 4, 5, bh + 8, 0, 0, 0, 255 );
+		CL_SplitFill( mx - 1, y - 3, 3, bh + 6, sel ? 255 : 170, sel ? 255 : 170, sel ? 255 : 170, 255 );
+		y += bh + 8;
+
+		Lobby_HueRGB( p->hue[row], &r, &g, &b );
+		CL_SplitFill( sx, y, sw, th / 2, r, g, b, 255 );
+		y += th / 2 + 2;
+		Q_snprintf( text, sizeof( text ), "RGB %d %d %d", r, g, b );
+		UI_TextCenter( x + w / 2, y, text, 200, 200, 200 );
+		y += th + 10;
+	}
 }
 
 // every character in the files: models/player/<name>/<name>.mdl, in the game folder, in the
@@ -1863,6 +1985,25 @@ static void Lobby_ResetChoices( void )
 		lobby.slothas[i] = SV_CoopSlotInfo( i + 1, lobby.slotmap[i], sizeof( lobby.slotmap[i] ));
 }
 
+// the colours the lobby remembers (wii_split_colors), one pair for each card
+static void Lobby_LoadColors( void )
+{
+	static const int def[SPLIT_MAX_PLAYERS][2] = { { 20, 20 }, { 170, 170 }, { 85, 85 }, { 215, 215 } };
+	const char *s = Cvar_VariableString( "wii_split_colors" );
+	int i;
+
+	for( i = 0; i < SPLIT_MAX_PLAYERS * 2; i++ )
+	{
+		while( *s == ' ' )
+			s++;
+
+		lobby.p[i / 2].hue[i % 2] = *s ? bound( 0, Q_atoi( s ), 255 ) : def[i / 2][i % 2];
+
+		while( *s && *s != ' ' )
+			s++;
+	}
+}
+
 static void Lobby_SetMode( qboolean coop )
 {
 	lobby.coop = coop;
@@ -1912,6 +2053,7 @@ static void Lobby_Start_f( void )
 	for( i = 1; i < SPLIT_MAX_PLAYERS; i++ )
 		lobby.p[i].model = ( lobby.p[0].model + i ) % lobby.nmodels;
 
+	Lobby_LoadColors();
 	lobby.active = true;
 
 	// the menu steps aside; the lobby draws on top of whatever is behind it
@@ -1981,6 +2123,41 @@ static int Lobby_Tally( void )
 	return ntied ? tied[COM_RandomLong( 0, ntied - 1 )] : 0;
 }
 
+// the colours go to the players of the game in the order they joined: player 1 through the
+// cvars of its own setup, the others through the ones the server reads when it adds them
+static void Lobby_ApplyColors( qboolean coop )
+{
+	char all[96];
+	int i, slot = 0;
+
+	all[0] = 0;
+
+	for( i = 0; i < SPLIT_MAX_PLAYERS; i++ )
+	{
+		char one[24];
+
+		Q_snprintf( one, sizeof( one ), "%d %d ", lobby.p[i].hue[0], lobby.p[i].hue[1] );
+		Q_strncat( all, one, sizeof( all ));
+
+		if( !lobby.p[i].joined )
+			continue;
+
+		if( slot == 0 )
+		{
+			Cvar_SetValue( "topcolor", (float)lobby.p[i].hue[0] );
+			Cvar_SetValue( "bottomcolor", (float)lobby.p[i].hue[1] );
+		}
+		else Cvar_Set( va( "wii_split_color%d", slot ), va( "%d %d", lobby.p[i].hue[0], lobby.p[i].hue[1] ));
+
+		slot++;
+	}
+
+	Cvar_Set( "wii_split_colors", all );
+
+	// the campaign gave each slot its own colour; now the game keeps the ones chosen
+	Cvar_SetValue( "wii_coop_ownhue", coop ? 1.0f : 0.0f );
+}
+
 static void Lobby_Launch( void )
 {
 	int i, n = Lobby_Joined(), nplayers = 0;
@@ -2023,6 +2200,8 @@ static void Lobby_Launch( void )
 			ui_port[s++] = i;
 		}
 
+		Lobby_ApplyColors( true );
+
 		Cvar_Set( "model", "gordon" );
 		Cvar_Set( "wii_split_model1", "gordon" );
 		Cvar_Set( "wii_split_model2", "gordon" );
@@ -2058,6 +2237,7 @@ static void Lobby_Launch( void )
 	}
 
 	Cvar_Set( "wii_split_lastmap", map );
+	Lobby_ApplyColors( false );
 
 	// two players choose how the screen is cut; with more it is fixed
 	Cvar_SetValue( "wii_split", nplayers == 2 ? (float)lobby.layout : 1.0f );
@@ -2108,11 +2288,28 @@ static void Lobby_Frame( void )
 
 		if( !p->joined )
 		{
+			// deleting a campaign: B asks, A deletes it, any other button leaves it as it was
+			if( i == 0 && lobby.coop && Lobby_Joined() == 0 && now < lobby.deltime )
+			{
+				if( pressed & OGC_UI_ACCEPT )
+				{
+					SV_CoopDelete( lobby.slot + 1 );
+					lobby.slothas[lobby.slot] = SV_CoopSlotInfo( lobby.slot + 1, lobby.slotmap[lobby.slot], sizeof( lobby.slotmap[lobby.slot] ));
+					lobby.fresh = false;
+					lobby.deltime = 0.0;
+					lobby.delshow = now + 3.0;
+				}
+				else if( pressed )
+					lobby.deltime = 0.0;
+
+				continue;
+			}
+
 			// player 1, while nobody has joined: Up / Down changes the mode (deathmatch / co-op campaign)
 			if( i == 0 && ( pressed & ( OGC_UI_UP | OGC_UI_DOWN )) && Lobby_Joined() == 0 )
 				Lobby_SetMode( !lobby.coop );
 
-			// co-op, nobody joined: Left / Right pick the save slot, B twice deletes it
+			// co-op, nobody joined: Left / Right pick the save slot, B deletes it (A confirms)
 			if( i == 0 && lobby.coop && Lobby_Joined() == 0 )
 			{
 				if( pressed & ( OGC_UI_LEFT | OGC_UI_RIGHT ))
@@ -2124,14 +2321,8 @@ static void Lobby_Frame( void )
 
 				if(( pressed & OGC_UI_BACK ) && lobby.slothas[lobby.slot] )
 				{
-					if( now < lobby.deltime )
-					{
-						SV_CoopDelete( lobby.slot + 1 );
-						lobby.slothas[lobby.slot] = SV_CoopSlotInfo( lobby.slot + 1, lobby.slotmap[lobby.slot], sizeof( lobby.slotmap[lobby.slot] ));
-						lobby.deltime = 0.0;
-						lobby.delshow = now + 3.0;
-					}
-					else lobby.deltime = now + 3.0;
+					lobby.deltime = now + 8.0;
+					lobby.delshow = 0.0;
 				}
 			}
 
@@ -2155,6 +2346,30 @@ static void Lobby_Frame( void )
 			{
 				p->ready = false;
 				lobby.counting = false;
+			}
+
+			continue;
+		}
+
+		if( p->coloring )
+		{
+			// the colours: Up / Down change the row, Left / Right the hue, A says "ready", B goes back
+			if( pressed & OGC_UI_BACK )
+				p->coloring = false;
+			else if( pressed & OGC_UI_ACCEPT )
+			{
+				p->coloring = false;
+				p->ready = true;
+			}
+			else
+			{
+				if( pressed & ( OGC_UI_UP | OGC_UI_DOWN ))
+					p->crow ^= 1;
+
+				if(( pressed | repeat ) & OGC_UI_LEFT )
+					p->hue[p->crow] = ( p->hue[p->crow] + 256 - 3 ) % 256;
+				if(( pressed | repeat ) & OGC_UI_RIGHT )
+					p->hue[p->crow] = ( p->hue[p->crow] + 3 ) % 256;
 			}
 
 			continue;
@@ -2206,9 +2421,12 @@ static void Lobby_Frame( void )
 		if( i == 0 && ( pressed & OGC_UI_START ))
 			lobby.layout = lobby.layout == 1 ? 2 : 1;
 
-		// second confirmation: A says "ready"
+		// second confirmation: A goes on to the colours, where A says "ready"
 		if( pressed & OGC_UI_ACCEPT )
-			p->ready = true;
+		{
+			p->coloring = true;
+			p->crow = 0;
+		}
 
 		if( pressed & OGC_UI_BACK )
 		{
@@ -2325,6 +2543,13 @@ void CL_SplitLobbyDraw( void )
 			ty += th + 10;
 		}
 
+		if( p->coloring )
+		{
+			Lobby_DrawColors( p, x, ty, w, th );
+			UI_TextCenter( x + w / 2, y + h - th - 8, "A: listo   B: volver", 200, 200, 200 );
+			continue;
+		}
+
 		UI_TextCenter( x + w / 2, ty, "Personaje", 160, 160, 160 );
 		ty += th + 2;
 
@@ -2341,7 +2566,7 @@ void CL_SplitLobbyDraw( void )
 		// the picture of the character, in what is left of the card
 		if( !lobby.coop )
 		{
-			const int room = ( y + h - th - 16 ) - ty - ( th * 2 + 14 );
+			const int room = ( y + h - th - 16 ) - ty - ( th * 3 + 22 );
 			const int ph = Q_min( 96, room );
 
 			if( ph >= 36 )
@@ -2384,9 +2609,11 @@ void CL_SplitLobbyDraw( void )
 			ty += th + 12;
 		}
 
+		Lobby_DrawSwatches( p, x + w / 2, y + h - th * 2 - 16, Q_max( 8, th - 2 ));
+
 		if( p->ready )
 			UI_TextCenter( x + w / 2, y + h - th - 8, "LISTO", 90, 255, 120 );
-		else UI_TextCenter( x + w / 2, y + h - th - 8, "A: listo", 200, 200, 200 );
+		else UI_TextCenter( x + w / 2, y + h - th - 8, "A: color y listo", 200, 200, 200 );
 	}
 
 	// bottom: instructions and the countdown
@@ -2422,15 +2649,34 @@ void CL_SplitLobbyDraw( void )
 		if( joined == 0 && lobby.coop )
 		{
 			const int sl = bound( 0, lobby.slot, SV_COOP_SLOTS - 1 );
+			const qboolean ask = host.realtime < lobby.deltime;
+			const int ry = by + th + 2;
+			int s;
 
-			if( host.realtime < lobby.deltime )
-				Q_snprintf( text, sizeof( text ), "Pulsa B otra vez para BORRAR la ranura %d (%s)", sl + 1, lobby.slotmap[sl] );
+			// the three campaigns at once, the chosen one marked (red while it asks to delete it)
+			for( s = 0; s < SV_COOP_SLOTS; s++ )
+			{
+				const int cx = W * ( 2 * s + 1 ) / ( 2 * SV_COOP_SLOTS ), bw = W / SV_COOP_SLOTS - 16;
+				const qboolean sel = s == sl;
+
+				CL_SplitFill( cx - bw / 2 - 1, ry - 1, bw + 2, th + 6, sel ? 255 : 70, sel ? ( ask ? 70 : 200 ) : 70, sel ? ( ask ? 60 : 40 ) : 80, 255 );
+				CL_SplitFill( cx - bw / 2, ry, bw, th + 4, sel ? ( ask ? 120 : 60 ) : 20, sel ? ( ask ? 25 : 50 ) : 24, sel ? 20 : 44, 255 );
+				Q_snprintf( text, sizeof( text ), "%d: %s", s + 1, lobby.slothas[s] ? lobby.slotmap[s] : "vacia" );
+				UI_TextCenter( cx, ry + 2, text, sel ? 255 : 150, sel ? 255 : 150, sel ? 150 : 150 );
+			}
+
+			if( ask )
+			{
+				Q_snprintf( text, sizeof( text ), "BORRAR la ranura %d (%s)?   A: si, borrar   otro boton: no", sl + 1, lobby.slotmap[sl] );
+				UI_TextCenter( W / 2, by + th * 2 + 12, text, 255, 90, 90 );
+			}
 			else if( host.realtime < lobby.delshow )
+			{
 				Q_snprintf( text, sizeof( text ), "Ranura %d borrada", sl + 1 );
-			else Q_snprintf( text, sizeof( text ), "Ranura %d: %s   Izq/Der cambia   B dos veces borra   Arriba/Abajo modo",
-				sl + 1, lobby.slothas[sl] ? lobby.slotmap[sl] : "vacia" );
-
-			UI_TextCenter( W / 2, by + th * 2 + 8, text, host.realtime < lobby.deltime ? 255 : 150, host.realtime < lobby.deltime ? 90 : 150, host.realtime < lobby.deltime ? 90 : 150 );
+				UI_TextCenter( W / 2, by + th * 2 + 12, text, 120, 255, 140 );
+			}
+			else UI_TextCenter( W / 2, by + th * 2 + 12, lobby.slothas[sl] ? "Izq/Der: ranura   B: borrar   Arriba/Abajo: modo   +: unirse" :
+				"Izq/Der: ranura   Arriba/Abajo: modo   +: unirse", 150, 150, 150 );
 		}
 		else if( joined == 0 )
 			UI_TextCenter( W / 2, by + th * 2 + 8, "Arriba/Abajo (antes de unirte): modo deathmatch / campana cooperativa", 150, 150, 150 );
@@ -2444,6 +2690,8 @@ void CL_SplitUIInit( void )
 {
 	Cvar_RegisterVariable( &wii_xhair_size );
 	Cvar_RegisterVariable( &wii_xhair_color );
+	Cvar_RegisterVariable( &wii_split_colors );
+	Cvar_Get( "wii_coop_ownhue", "0", 0, "co-op: players keep the colours chosen in the lobby (set by the lobby, read by the game dll)" );
 	Cvar_RegisterVariable( &wii_split_set1 );
 	Cvar_RegisterVariable( &wii_split_set2 );
 	Cvar_RegisterVariable( &wii_split_set3 );

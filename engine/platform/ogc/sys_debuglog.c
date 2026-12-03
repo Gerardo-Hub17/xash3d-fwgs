@@ -73,7 +73,12 @@ void OGC_DebugPrint(const char *fmt, ...)
     vfprintf(g_log_fp, fmt, args);
     va_end(args);
     fflush(g_log_fp);
-    fsync(fileno(g_log_fp));
+
+    /* Sys_Print manda aqui CADA linea de consola: un fsync por linea paraba el juego
+       (bajas, mensajes, cargas). Sincroniza como mucho una vez por segundo, salvo los
+       errores ([E]) y los avisos de arranque ([boot]/[fs]), que son los que importan
+       si se cuelga. */
+    OGC_DebugSync( !strncmp( fmt, "[E]", 3 ) || !strncmp( fmt, "[boot]", 6 ) || !strncmp( fmt, "[fs]", 4 ));
 }
 
 /* devoptab: redirige stdout/stderr a la SD */

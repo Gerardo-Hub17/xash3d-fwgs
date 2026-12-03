@@ -582,8 +582,20 @@ edict_t *SV_AddLocalPlayer( const char *netname, const char *model, int player )
 
 	if( player > 0 && player < SPLIT_MAX_PLAYERS )
 	{
-		Info_SetValueForKey( cl->userinfo, "topcolor", colors[player][0], sizeof( cl->userinfo ));
-		Info_SetValueForKey( cl->userinfo, "bottomcolor", colors[player][1], sizeof( cl->userinfo ));
+		// what the player chose in the lobby (wii_split_colorN: "shirt pants"), else the default
+		const char *chosen = Cvar_VariableString( va( "wii_split_color%d", player ));
+		const char *pants = Q_strchr( chosen, ' ' );
+
+		if( pants && chosen[0] )
+		{
+			Info_SetValueForKey( cl->userinfo, "topcolor", va( "%d", bound( 0, Q_atoi( chosen ), 255 )), sizeof( cl->userinfo ));
+			Info_SetValueForKey( cl->userinfo, "bottomcolor", va( "%d", bound( 0, Q_atoi( pants + 1 ), 255 )), sizeof( cl->userinfo ));
+		}
+		else
+		{
+			Info_SetValueForKey( cl->userinfo, "topcolor", colors[player][0], sizeof( cl->userinfo ));
+			Info_SetValueForKey( cl->userinfo, "bottomcolor", colors[player][1], sizeof( cl->userinfo ));
+		}
 	}
 
 	SV_UserinfoChanged( cl );

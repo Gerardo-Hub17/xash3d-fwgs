@@ -37,6 +37,9 @@ static float split_frame_ms;
 static CVAR_DEFINE_AUTO( wii_split_model1, "gordon", 0, "model of split screen player 2" );
 static CVAR_DEFINE_AUTO( wii_split_model2, "barney", 0, "model of split screen player 3" );
 static CVAR_DEFINE_AUTO( wii_split_model3, "scientist", 0, "model of split screen player 4" );
+static CVAR_DEFINE_AUTO( wii_split_color1, "30 10", 0, "shirt and pants hue (0-255) of split screen player 2" );
+static CVAR_DEFINE_AUTO( wii_split_color2, "100 90", 0, "shirt and pants hue (0-255) of split screen player 3" );
+static CVAR_DEFINE_AUTO( wii_split_color3, "160 150", 0, "shirt and pants hue (0-255) of split screen player 4" );
 
 typedef struct
 {
@@ -106,6 +109,9 @@ void CL_SplitInit( void )
 	Cvar_RegisterVariable( &wii_split_model1 );
 	Cvar_RegisterVariable( &wii_split_model2 );
 	Cvar_RegisterVariable( &wii_split_model3 );
+	Cvar_RegisterVariable( &wii_split_color1 );
+	Cvar_RegisterVariable( &wii_split_color2 );
+	Cvar_RegisterVariable( &wii_split_color3 );
 	Cmd_AddCommand( "wii_split_input", CL_SplitInput_f, "show what the controllers of the extra split screen players report" );
 	Cmd_AddCommand( "wii_split_info", SV_SplitInfo_f, "show the server side state of the split screen players (optional player number)" );
 	SV_CoopInit();
