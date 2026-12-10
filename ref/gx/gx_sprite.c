@@ -24,7 +24,16 @@ GNU General Public License for more details.
 
 static void GX_SetupVtxFormatSprite( qboolean useColor, qboolean useTex )
 {
-	GX_SetChanVtxColor( useColor );
+	/* OJO: GX_SetChanVtxColor( false ) vuelve a poner el color del material en blanco, y aqui
+	 * R_DrawSpriteModelInt ya lo habia puesto (rendercolor y transparencia del sprite): la sangre,
+	 * el humo y todo sprite tintado salian blancos y sin desvanecerse. Solo se elige la fuente. */
+	{
+		const u8 src = useColor ? GX_SRC_VTX : GX_SRC_REG;
+
+		GX_SetNumChans( 1 );
+		GX_SetChanCtrl( GX_COLOR0A0, GX_DISABLE, src, src, GX_LIGHTNULL, GX_DF_NONE, GX_AF_NONE );
+	}
+
 	GX_SetNumTevStages( 1 );
 	GX_ClearVtxDesc();
 	GX_SetVtxDesc( GX_VA_POS,  GX_DIRECT );
@@ -537,6 +546,13 @@ static void R_DrawSpriteModelInt( cl_entity_t *e )
 
 	GX_SetAlphaCompare( GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0 );
 	GX_SetZMode( GX_TRUE, GX_LEQUAL, GX_TRUE );
+
+	/* lo que se dibuje despues espera el color del material en blanco */
+	{
+		const GXColor white = { 255, 255, 255, 255 };
+
+		GX_SetChanMatColor( GX_COLOR0A0, white );
+	}
 
 	if( e->curstate.rendermode == kRenderGlow || e->curstate.rendermode == kRenderTransAdd )
 		R_AllowFog( true );
