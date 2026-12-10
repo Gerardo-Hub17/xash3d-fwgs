@@ -1461,7 +1461,7 @@ static void OGC_SwingFrame( void )
 			data->exp.nunchuk.gforce.z, prev_n, &have_n ));
 	else have_n = false;
 
-	thresh = 1.5f / bound( 0.5f, wii_swing_sens.value * 0.01f, 2.0f );
+	thresh = 1.5f / bound( 0.4f, wii_swing_sens.value * 0.01f, 2.5f );
 
 	if( wii_showinput.value && peak > 0.5f )
 		Con_Printf( "^3[SWING]^7 tiron=%.2f g (umbral %.2f)\n", peak, thresh );
@@ -3814,6 +3814,41 @@ static double ogc_pir_time[SPLIT_MAX_PLAYERS];
 static qboolean ogc_pir_have[SPLIT_MAX_PLAYERS];
 static int ogc_last_dir[SPLIT_MAX_PLAYERS];
 
+// melee by gesture for the Nunchuk of players 2-4 (player 1 has OGC_SwingFrame)
+static double ogc_psw_pulse[SPLIT_MAX_PLAYERS], ogc_psw_cool[SPLIT_MAX_PLAYERS];
+static float ogc_psw_prev[SPLIT_MAX_PLAYERS][3];
+static qboolean ogc_psw_have[SPLIT_MAX_PLAYERS];
+
+static void OGC_PlayerSwing( int port, const WPADData *wd, const ogc_psettings_t *cfg, ogc_pinput_t *out )
+{
+	float peak, thresh;
+
+	if( cfg->swing <= 0 || !cfg->melee || !wd )
+	{
+		ogc_psw_have[port] = false;
+		ogc_psw_pulse[port] = 0.0;
+		return;
+	}
+
+	// "gesture only": the fire button does not hit with the crowbar in hand
+	if( cfg->swing >= 2 )
+		out->buttons &= ~IN_ATTACK;
+
+	peak = OGC_AccelJerk( wd->exp.nunchuk.gforce.x, wd->exp.nunchuk.gforce.y, wd->exp.nunchuk.gforce.z,
+		ogc_psw_prev[port], &ogc_psw_have[port] );
+	thresh = 1.5f / bound( 0.4f, cfg->swing_sens * 0.01f, 2.5f );
+
+	if( peak >= thresh && host.realtime >= ogc_psw_pulse[port] && host.realtime >= ogc_psw_cool[port] )
+	{
+		ogc_psw_pulse[port] = host.realtime + 0.12;
+		ogc_psw_cool[port] = host.realtime + 0.5;
+		OGC_RumblePort( port, 1.0f, 0.12f );
+	}
+
+	if( host.realtime < ogc_psw_pulse[port] )
+		out->buttons |= IN_ATTACK;
+}
+
 qboolean OGC_PlayerInput( int port, int player, float dt, const ogc_psettings_t *cfg, ogc_pinput_t *out )
 {
 	static const ogc_psettings_t defaults = { 0.35f, 0.16f, 1.0f, 1.0f };
@@ -3882,8 +3917,13 @@ qboolean OGC_PlayerInput( int port, int player, float dt, const ogc_psettings_t 
 	default:
 		// no controller, or a bare remote (it can only navigate menus)
 		ogc_last_dir[port] = 0;
+		ogc_psw_have[port] = false;
 		return false;
 	}
+
+	if( ps.kind == OGC_KIND_NUNCHUK )
+		OGC_PlayerSwing( port, ps.wd, cfg, out );
+	else ogc_psw_have[port] = false;
 
 	// the twist of the remote turns the weapon like it does for player 1
 	if( ir_turn )

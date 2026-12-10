@@ -101,6 +101,8 @@ enum
 	ROW_AUTOAIM,
 	ROW_XH_SIZE,	// crosshair size, percent
 	ROW_XH_COLOR,	// crosshair colour, index in ui_xh_colors
+	ROW_SWING,	// melee by shaking the Nunchuk: 0 = no, 1 = button or gesture, 2 = gesture only
+	ROW_SWING_SENS,	// gesture sensitivity, percent
 	ROW_CLOSE,
 	ROW_COUNT
 };
@@ -134,11 +136,13 @@ static const struct
 {
 	{ "Zona muerta puntero",	0,  60,  5 },
 	{ "Zona muerta palanca",	0,  40,  2 },
-	{ "Sensibilidad palanca",	50, 200, 10 },
-	{ "Sensibilidad puntero",	50, 200, 10 },
+	{ "Sensibilidad camara",	20, 400, 5 },
+	{ "Velocidad del puntero",	20, 400, 5 },
 	{ "Autoapuntado",		0,  100, 10 },
 	{ "Tamano de la mira",		50, 300, 10 },
 	{ "Color de la mira",		0,  7,   1 },
+	{ "Palanca con gesto",		0,  2,   1 },
+	{ "Fuerza del gesto",		30, 250, 10 },
 	{ "Cerrar",			0,  0,   0 },
 };
 
@@ -146,10 +150,11 @@ static const struct
 static CVAR_DEFINE_AUTO( wii_xhair_size, "100", FCVAR_ARCHIVE, "crosshair size in percent (split screen menu)" );
 static CVAR_DEFINE_AUTO( wii_xhair_color, "0", FCVAR_ARCHIVE, "crosshair colour, 0 = the weapon's own (split screen menu)" );
 
-// players 2-4 keep their settings in a saved cvar: "ir_dz stick_dz stick_sens ir_sens autoaim xh_size xh_color" in percent
-static CVAR_DEFINE_AUTO( wii_split_set1, "35 16 100 100 35 100 0", FCVAR_ARCHIVE, "split screen player 2 settings (internal)" );
-static CVAR_DEFINE_AUTO( wii_split_set2, "35 16 100 100 35 100 0", FCVAR_ARCHIVE, "split screen player 3 settings (internal)" );
-static CVAR_DEFINE_AUTO( wii_split_set3, "35 16 100 100 35 100 0", FCVAR_ARCHIVE, "split screen player 4 settings (internal)" );
+// players 2-4 keep their settings in a saved cvar: "ir_dz stick_dz stick_sens ir_sens autoaim xh_size xh_color swing swing_sens" in percent
+// (an older cvar with 7 numbers keeps the defaults of the last two)
+static CVAR_DEFINE_AUTO( wii_split_set1, "35 16 100 100 35 100 0 0 100", FCVAR_ARCHIVE, "split screen player 2 settings (internal)" );
+static CVAR_DEFINE_AUTO( wii_split_set2, "35 16 100 100 35 100 0 0 100", FCVAR_ARCHIVE, "split screen player 3 settings (internal)" );
+static CVAR_DEFINE_AUTO( wii_split_set3, "35 16 100 100 35 100 0 0 100", FCVAR_ARCHIVE, "split screen player 4 settings (internal)" );
 
 // the colours the lobby gave to its four cards: "top bottom" of each one (0-255, the hue of the shirt and the pants)
 static CVAR_DEFINE_AUTO( wii_split_colors, "20 20 170 170 85 85 215 215", FCVAR_ARCHIVE, "split screen lobby: shirt and pants hue of each player card (internal)" );
@@ -160,11 +165,11 @@ static int ui_cfg[SPLIT_MAX_PLAYERS][ROW_COUNT]; // percent, for players 2-4
 
 static void UI_LoadCfg( int player )
 {
-	int v[ROW_CFG_COUNT] = { 35, 16, 100, 100, 35, 100, 0 };
+	int v[ROW_CFG_COUNT] = { 35, 16, 100, 100, 35, 100, 0, 0, 100 };
 	int i;
 
 	if( player > 0 && player < SPLIT_MAX_PLAYERS )
-		sscanf( ui_cfgvars[player]->string, "%d %d %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6] );
+		sscanf( ui_cfgvars[player]->string, "%d %d %d %d %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8] );
 
 	for( i = 0; i < ROW_CFG_COUNT; i++ )
 		ui_cfg[player][i] = bound( ui_rows[i].min, v[i], ui_rows[i].max );
@@ -172,13 +177,14 @@ static void UI_LoadCfg( int player )
 
 static void UI_SaveCfg( int player )
 {
-	char s[64];
+	char s[96];
 
 	if( player < 1 || player >= SPLIT_MAX_PLAYERS )
 		return;
 
-	Q_snprintf( s, sizeof( s ), "%d %d %d %d %d %d %d", ui_cfg[player][0], ui_cfg[player][1],
-		ui_cfg[player][2], ui_cfg[player][3], ui_cfg[player][4], ui_cfg[player][5], ui_cfg[player][6] );
+	Q_snprintf( s, sizeof( s ), "%d %d %d %d %d %d %d %d %d", ui_cfg[player][0], ui_cfg[player][1],
+		ui_cfg[player][2], ui_cfg[player][3], ui_cfg[player][4], ui_cfg[player][5], ui_cfg[player][6],
+		ui_cfg[player][7], ui_cfg[player][8] );
 	Cvar_DirectSet( ui_cfgvars[player], s );
 }
 
@@ -196,6 +202,8 @@ static int UI_GetRow( int player, int row )
 		case ROW_AUTOAIM:	return (int)( Cvar_VariableValue( "wii_aimassist_strength" ) * 100.0f + 0.5f );
 		case ROW_XH_SIZE:	return bound( ui_rows[ROW_XH_SIZE].min, (int)wii_xhair_size.value, ui_rows[ROW_XH_SIZE].max );
 		case ROW_XH_COLOR:	return bound( 0, (int)wii_xhair_color.value, (int)UI_XH_COLORS - 1 );
+		case ROW_SWING:		return bound( 0, (int)Cvar_VariableValue( "wii_swing" ), 2 );
+		case ROW_SWING_SENS:	return bound( ui_rows[ROW_SWING_SENS].min, (int)( Cvar_VariableValue( "wii_swing_sens" ) + 0.5f ), ui_rows[ROW_SWING_SENS].max );
 		}
 
 		return 0;
@@ -224,6 +232,8 @@ static void UI_SetRow( int player, int row, int value )
 			break;
 		case ROW_XH_SIZE:	Cvar_SetValue( "wii_xhair_size", (float)value ); break;
 		case ROW_XH_COLOR:	Cvar_SetValue( "wii_xhair_color", (float)value ); break;
+		case ROW_SWING:		Cvar_SetValue( "wii_swing", (float)value ); break;
+		case ROW_SWING_SENS:	Cvar_SetValue( "wii_swing_sens", (float)value ); break;
 		}
 
 		return;
@@ -236,7 +246,7 @@ static void UI_SetRow( int player, int row, int value )
 		SV_SplitSetAutoaim( player, (float)value );
 }
 
-void CL_SplitUIConfig( int player, float *ir_dz, float *stick_dz, float *stick_sens, float *ir_sens, float *autoaim )
+void CL_SplitUIConfig( int player, float *ir_dz, float *stick_dz, float *stick_sens, float *ir_sens, float *autoaim, int *swing, float *swing_sens )
 {
 	if( player < 0 || player >= SPLIT_MAX_PLAYERS )
 		player = 1;
@@ -246,6 +256,8 @@ void CL_SplitUIConfig( int player, float *ir_dz, float *stick_dz, float *stick_s
 	if( stick_sens ) *stick_sens = UI_GetRow( player, ROW_STICK_SENS ) / 100.0f;
 	if( ir_sens ) *ir_sens = UI_GetRow( player, ROW_IR_SENS ) / 100.0f;
 	if( autoaim ) *autoaim = (float)UI_GetRow( player, ROW_AUTOAIM );
+	if( swing ) *swing = UI_GetRow( player, ROW_SWING );
+	if( swing_sens ) *swing_sens = (float)UI_GetRow( player, ROW_SWING_SENS );
 }
 
 void CL_SplitUIPlayerStarted( int player )
@@ -286,6 +298,7 @@ typedef struct
 	int		sel;
 	unsigned	prev;		// buttons held last frame
 	double		repeat;		// when a held direction fires again
+	int		holdn;		// how many times it has fired while held (the step grows)
 } ui_menu_t;
 
 static ui_menu_t ui_menu[SPLIT_MAX_PLAYERS];
@@ -304,14 +317,36 @@ void CL_SplitMenuToggle( int player )
 	ui_menu[player].sel = 0;
 }
 
+// holding left / right: the step grows, so the wide ranges are quick to cross
+static int UI_HoldMul( int n )
+{
+	if( n < 4 )
+		return 1;
+
+	return n < 12 ? 2 : 4;
+}
+
 static void UI_MenuAdjust( int player, int dir )
 {
 	const int row = ui_menu[player].sel;
+	int cur, mul = 1;
 
 	if( row == ROW_CLOSE )
 		return;
 
-	UI_SetRow( player, row, UI_GetRow( player, row ) + dir * ui_rows[row].step );
+	cur = UI_GetRow( player, row );
+
+	// the lists wrap around; the numbers stop at their ends
+	if( row == ROW_SWING )
+	{
+		UI_SetRow( player, row, ( cur + dir + 3 ) % 3 );
+		return;
+	}
+
+	if( row != ROW_XH_COLOR )
+		mul = UI_HoldMul( ui_menu[player].holdn );
+
+	UI_SetRow( player, row, cur + dir * mul * ui_rows[row].step );
 }
 
 /*
@@ -355,13 +390,18 @@ qboolean CL_SplitUIInput( int player, unsigned ui )
 	if( ui & ( OGC_UI_LEFT | OGC_UI_RIGHT ))
 	{
 		if( pressed & ( OGC_UI_LEFT | OGC_UI_RIGHT ))
+		{
 			m->repeat = host.realtime + UI_EDGE_DELAY;
+			m->holdn = 0;
+		}
 		else if( host.realtime >= m->repeat )
 		{
 			repeat = ui & ( OGC_UI_LEFT | OGC_UI_RIGHT );
 			m->repeat = host.realtime + UI_EDGE_RATE;
+			m->holdn++;
 		}
 	}
+	else m->holdn = 0;
 
 	if(( pressed | repeat ) & OGC_UI_UP )
 		m->sel = ( m->sel + ROW_COUNT - 1 ) % ROW_COUNT;
@@ -387,11 +427,16 @@ static void UI_DrawMenu( int player, int x, int y, int w, int h )
 	const int rowh = Q_min( th + 6, Q_max( th + 1, ( h - 4 ) / ( ROW_COUNT + 2 )));
 	int pw = Q_min( w - 8, (int)( 300.0f / k ));
 	int ph = rowh * ( ROW_COUNT + 2 );
-	int px, py, i;
+	int px, py, i, vis, first = 0;
 	char text[64];
 
 	if( ph > h - 4 )
 		ph = h - 4;
+
+	// a small view shows only the rows that fit and scrolls with the selection
+	vis = Q_min( ROW_COUNT, Q_max( 3, ( ph - 8 - th ) / rowh ));
+	if( vis < ROW_COUNT )
+		first = bound( 0, ui_menu[player].sel - vis + 1, ROW_COUNT - vis );
 
 	px = x + ( w - pw ) / 2;
 	py = y + ( h - ph ) / 2;
@@ -402,9 +447,9 @@ static void UI_DrawMenu( int player, int x, int y, int w, int h )
 	Q_snprintf( text, sizeof( text ), "AJUSTES  JUGADOR %d", player + 1 );
 	UI_TextCenter( px + pw / 2, py + 6, text, 255, 200, 40 );
 
-	for( i = 0; i < ROW_COUNT; i++ )
+	for( i = first; i < ROW_COUNT; i++ )
 	{
-		const int ry = py + rowh * ( i + 1 ) + 8;
+		const int ry = py + rowh * ( i - first + 1 ) + 8;
 		const qboolean sel = ui_menu[player].sel == i;
 		const int r = sel ? 255 : 200, g = sel ? 220 : 200, b = sel ? 60 : 200;
 
@@ -425,6 +470,12 @@ static void UI_DrawMenu( int player, int x, int y, int w, int h )
 				Q_snprintf( text, sizeof( text ), sel ? "< %s >" : "%s", ui_xh_colors[c].name );
 				CL_SplitFill( px + pw - 8 - CL_SplitTextWidth( text ) - th - 4, ry + 1, th - 2, th - 2,
 					ui_xh_colors[c].r, ui_xh_colors[c].g, ui_xh_colors[c].b, 255 );
+			}
+			else if( i == ROW_SWING )
+			{
+				static const char *const names[3] = { "No", "Boton/gesto", "Solo gesto" };
+
+				Q_snprintf( text, sizeof( text ), sel ? "< %s >" : "%s", names[bound( 0, UI_GetRow( player, i ), 2 )] );
 			}
 			else Q_snprintf( text, sizeof( text ), sel ? "< %d%% >" : "%d%%", UI_GetRow( player, i ));
 			UI_TextRight( px + pw - 8, ry, text, r, g, b );
@@ -2919,6 +2970,7 @@ static struct
 	int		profile;
 	unsigned	prev;
 	double		repeat;
+	int		holdn;		// veces que repitio la direccion mantenida
 	double		opened;
 	qboolean	paused;		// el menu pauso la partida
 } wm;
@@ -3025,7 +3077,7 @@ static qboolean WM_Num( int id, const char **cvar, float *mul, int *lo, int *hi,
 	{
 	case WMR_SENS_A:
 		*cvar = wii ? "wii_ir_sens" : "wii_stick_sens";
-		*mul = 100.0f; *lo = 50; *hi = 200; *step = 10;
+		*mul = 100.0f; *lo = 20; *hi = 400; *step = 5;
 		return true;
 	case WMR_DZ_A:
 		*cvar = wii ? "wii_ir_deadzone" : "wii_stick_deadzone";
@@ -3033,7 +3085,7 @@ static qboolean WM_Num( int id, const char **cvar, float *mul, int *lo, int *hi,
 		return true;
 	case WMR_SENS_B:
 		*cvar = "wii_nunchuk_sens";	// 320 = 100%
-		*mul = 100.0f / 320.0f; *lo = 40; *hi = 160; *step = 10;
+		*mul = 100.0f / 320.0f; *lo = 30; *hi = 300; *step = 5;
 		return true;
 	case WMR_DZ_B:
 		*cvar = "wii_nunchuk_deadzone";
@@ -3041,7 +3093,7 @@ static qboolean WM_Num( int id, const char **cvar, float *mul, int *lo, int *hi,
 		return true;
 	case WMR_SWING_SENS:
 		*cvar = "wii_swing_sens";
-		*mul = 1.0f; *lo = 50; *hi = 200; *step = 10;
+		*mul = 1.0f; *lo = 30; *hi = 250; *step = 10;
 		return true;
 	}
 
@@ -3054,7 +3106,7 @@ static const char *WM_RowLabel( int id )
 
 	switch( id )
 	{
-	case WMR_SENS_A:	return wii ? "Sensibilidad del puntero" : "Sensibilidad de la palanca";
+	case WMR_SENS_A:	return wii ? "Velocidad del puntero" : "Sensibilidad de la camara";
 	case WMR_DZ_A:		return wii ? "Zona muerta del puntero" : "Zona muerta de la palanca";
 	case WMR_SENS_B:	return "Sensibilidad del Nunchuk";
 	case WMR_DZ_B:		return "Zona muerta del Nunchuk";
@@ -3116,7 +3168,16 @@ static qboolean WM_RowValue( int id, char *out, size_t size )
 	return false;
 }
 
-static void WM_RowAdjust( int id, int dir )
+// con la direccion mantenida el paso crece, para cruzar rapido los rangos amplios
+static int WM_HoldMul( int n )
+{
+	if( n < 4 )
+		return 1;
+
+	return n < 12 ? 2 : 4;
+}
+
+static void WM_RowAdjust( int id, int dir, int mul_step )
 {
 	const char *cvar;
 	float mul;
@@ -3125,7 +3186,7 @@ static void WM_RowAdjust( int id, int dir )
 	if( WM_Num( id, &cvar, &mul, &lo, &hi, &step ))
 	{
 		v = (int)( Cvar_VariableValue( cvar ) * mul + 0.5f );
-		v = bound( lo, v + dir * step, hi );
+		v = bound( lo, v + dir * step * mul_step, hi );
 		Cvar_SetValue( cvar, v / mul );
 		return;
 	}
@@ -3194,13 +3255,18 @@ void CL_WiiMenuFrame( void )
 	if( ui & ( OGC_UI_LEFT | OGC_UI_RIGHT ))
 	{
 		if( pressed & ( OGC_UI_LEFT | OGC_UI_RIGHT ))
+		{
 			wm.repeat = host.realtime + UI_EDGE_DELAY;
+			wm.holdn = 0;
+		}
 		else if( host.realtime >= wm.repeat )
 		{
 			repeat = ui & ( OGC_UI_LEFT | OGC_UI_RIGHT );
 			wm.repeat = host.realtime + UI_EDGE_RATE;
+			wm.holdn++;
 		}
 	}
+	else wm.holdn = 0;
 
 	if( wm.page == WM_PAGE_MAIN )
 	{
@@ -3235,9 +3301,9 @@ void CL_WiiMenuFrame( void )
 		const qboolean adjustable = WM_RowValue( id, tmp, sizeof( tmp ));
 
 		if(( pressed | repeat ) & OGC_UI_LEFT && adjustable )
-			WM_RowAdjust( id, -1 );
+			WM_RowAdjust( id, -1, WM_HoldMul( wm.holdn ));
 		if(( pressed | repeat ) & OGC_UI_RIGHT && adjustable )
-			WM_RowAdjust( id, 1 );
+			WM_RowAdjust( id, 1, WM_HoldMul( wm.holdn ));
 
 		if( pressed & OGC_UI_ACCEPT )
 		{
@@ -3264,7 +3330,7 @@ void CL_WiiMenuFrame( void )
 				break;
 			default:
 				if( adjustable )
-					WM_RowAdjust( id, 1 );
+					WM_RowAdjust( id, 1, 1 );
 				break;
 			}
 		}

@@ -353,6 +353,9 @@ controllers
 =============
 */
 static void CL_SplitAimAngles( int player, const vec3_t camera, float px, float py, vec3_t aim, float *moveyaw );
+#if XASH_OGC
+static qboolean CL_SplitWeaponIsMelee( int player );
+#endif
 
 void CL_SplitFrame( void )
 {
@@ -460,7 +463,9 @@ void CL_SplitFrame( void )
 			float fmove = 0.0f, smove = 0.0f, autoaim = 0.0f;
 			word buttons = 0;
 
-			CL_SplitUIConfig( i, &cfg.ir_deadzone, &cfg.stick_deadzone, &cfg.stick_sens, &cfg.ir_sens, &autoaim );
+			CL_SplitUIConfig( i, &cfg.ir_deadzone, &cfg.stick_deadzone, &cfg.stick_sens, &cfg.ir_sens, &autoaim,
+				&cfg.swing, &cfg.swing_sens );
+			cfg.melee = CL_SplitWeaponIsMelee( i );
 
 			// the game turned the player (spawn, teleport): start from those angles
 			if( SV_SplitTakeAngles( i, forced ))
@@ -558,6 +563,31 @@ void CL_SplitFrame( void )
 	}
 #endif
 }
+
+#if XASH_OGC
+/*
+=============
+CL_SplitWeaponIsMelee
+
+the player holds the crowbar or the knife (for the gesture that swings it)
+=============
+*/
+static qboolean CL_SplitWeaponIsMelee( int player )
+{
+	const model_t *mod;
+	int modelindex = 0;
+
+	if( !SV_SplitGetViewModel( player, &modelindex, NULL, NULL, NULL ))
+		return false;
+
+	mod = CL_ModelHandle( modelindex );
+
+	if( !mod || !mod->name[0] )
+		return false;
+
+	return Q_stristr( mod->name, "crowbar" ) || Q_stristr( mod->name, "knife" );
+}
+#endif
 
 /*
 =============

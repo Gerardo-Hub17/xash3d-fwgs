@@ -143,6 +143,9 @@ typedef struct
 	float	stick_deadzone;	// 0..0.5
 	float	stick_sens;	// multiplier of the stick look speed
 	float	ir_sens;	// multiplier of the pointer turn speed
+	int	swing;		// melee by shaking the Nunchuk: 0 = off, 1 = button or gesture, 2 = gesture only
+	float	swing_sens;	// gesture sensitivity, percent (higher = a lighter swing is enough)
+	qboolean melee;		// the player holds a melee weapon (crowbar, knife)
 } ogc_psettings_t;
 
 typedef struct
