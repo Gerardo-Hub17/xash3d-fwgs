@@ -93,9 +93,20 @@ void GX_LoadTexMatrix( int tmu, const float *matrix )
 	Assert( tmu >= 0 && tmu < MAX_TEXTURE_UNITS );
 
 	Mtx gxmtx;
+	int sane = 1;
+
 	for( int r = 0; r < 3; r++ )
 		for( int c = 0; c < 4; c++ )
+		{
 			gxmtx[r][c] = matrix[c * 4 + r];   // transpuesta respecto a column-major
+			sane &= GX_FloatSane( gxmtx[r][c] );
+		}
+
+	if( !sane ) // NaN / inf in a matrix can hang the GPU: the identity does no harm
+	{
+		memset( gxmtx, 0, sizeof( gxmtx ));
+		gxmtx[0][0] = gxmtx[1][1] = gxmtx[2][2] = 1.0f;
+	}
 
 	int slot = GX_TEXMTX0 + tmu * 3;
 	GX_LoadTexMtxImm( gxmtx, slot, GX_MTX3x4 );
@@ -106,9 +117,20 @@ void GX_LoadTexMatrix( int tmu, const float *matrix )
 void GX_LoadMatrix( const matrix4x4 source )
 {
 	Mtx gxmtx;
+	int sane = 1;
+
 	for( int r = 0; r < 3; r++ )
 		for( int c = 0; c < 4; c++ )
+		{
 			gxmtx[r][c] = source[r][c];   // same row-major layout, translation in column 3
+			sane &= GX_FloatSane( gxmtx[r][c] );
+		}
+
+	if( !sane ) // everything collapses far behind the camera: nothing is drawn
+	{
+		memset( gxmtx, 0, sizeof( gxmtx ));
+		gxmtx[2][3] = 100000.0f;
+	}
 
 	GX_LoadPosMtxImm( gxmtx, GX_PNMTX0 );
 }

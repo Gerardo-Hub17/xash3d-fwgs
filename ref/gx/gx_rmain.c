@@ -73,18 +73,61 @@ void GX_ReloadProjectionMtx( float zbias )
  * copied as is, NOT transposed. The only difference is the depth range: GX
  * clips z to [-w, 0], so remap z_gx = ( z_gl - w ) / 2.
  */
+static void GX_BadMatrix( const char *what, const matrix4x4 src )
+{
+    static int reported;
+
+    if( reported++ < 8 )
+        gEngfuncs.Con_Printf( S_ERROR "[GX] %s matrix with NaN/inf/huge values replaced (%g %g %g %g / %g %g %g %g): ent %d model %s\n", what,
+            src[0][0], src[0][1], src[0][2], src[0][3], src[1][0], src[1][1], src[1][2], src[1][3],
+            RI.currententity ? RI.currententity->index : -1,
+            ( RI.currententity && RI.currententity->model ) ? RI.currententity->model->name : "?" );
+}
+
 void Matrix4x4_ToMtx44( Mtx44 dst, const matrix4x4 src )
 {
+    static Mtx44 lastgood = { { 1, 0, 0, 0 }, { 0, 1, 0, 0 }, { 0, 0, 1, 0 }, { 0, 0, 0, 1 } };
+    int sane = 1;
+
+    for( int r = 0; r < 4; r++ )
+        for( int c = 0; c < 4; c++ )
+            sane &= GX_FloatSane( src[r][c] );
+
+    if( !sane )
+    {
+        // the last projection that was fine
+        GX_BadMatrix( "projection", src );
+        memcpy( dst, lastgood, sizeof( Mtx44 ));
+        return;
+    }
+
     for( int r = 0; r < 4; r++ )
         for( int c = 0; c < 4; c++ )
             dst[r][c] = src[r][c];
 
     for( int c = 0; c < 4; c++ )
         dst[2][c] = ( src[2][c] - src[3][c] ) * 0.5f;
+
+    memcpy( lastgood, dst, sizeof( Mtx44 ));
 }
 
 void Matrix4x4_ToMtx( Mtx dst, const matrix4x4 src )
 {
+    int sane = 1;
+
+    for( int r = 0; r < 3; r++ )
+        for( int c = 0; c < 4; c++ )
+            sane &= GX_FloatSane( src[r][c] );
+
+    if( !sane )
+    {
+        // everything collapses to a point far behind the camera: nothing is drawn
+        GX_BadMatrix( "modelview", src );
+        memset( dst, 0, sizeof( Mtx ));
+        dst[2][3] = 100000.0f;
+        return;
+    }
+
     for( int r = 0; r < 3; r++ )
         for( int c = 0; c < 4; c++ )
             dst[r][c] = src[r][c];

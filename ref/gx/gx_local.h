@@ -37,6 +37,19 @@ GNU General Public License for more details.
 extern double Platform_DoubleTime( void );
 extern void OGC_ProfAdd( int bucket, double dt );
 extern void OGC_GXMark( const char *what, int a, int b ); // sys_gxtrace.c: what is being drawn, for the GPU hang report
+
+/* A NaN, an infinity or an absurd number in a matrix or a vertex that reaches the GX pipeline can
+ * leave the GPU stuck for good (the game freezes in GX_DrawDone with nothing wrong on the CPU side).
+ * False for those; every comparison with a NaN is false, so it needs no special case. */
+static inline int GX_FloatSane( float v )
+{
+	return v > -1.0e7f && v < 1.0e7f;
+}
+
+static inline int GX_Vec3Sane( const float *v )
+{
+	return GX_FloatSane( v[0] ) && GX_FloatSane( v[1] ) && GX_FloatSane( v[2] );
+}
 extern void OGC_ProfSetInterval( int interval );
 extern void OGC_ProfFrameInfo( int models, int studiotris, int worldtris, int particles );
 

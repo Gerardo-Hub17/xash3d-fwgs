@@ -588,6 +588,9 @@ static void R_StudioCalcRotations( cl_entity_t *e, float pos[][3], vec4_t *q, ms
 {
 	float adj[MAXSTUDIOCONTROLLERS];
 
+	if( !( f > -1.0e6f && f < 1.0e6f )) // NaN or absurd: (int)f below would be garbage
+		f = 0.0f;
+
 	if( f > pseqdesc->numframes - 1 )
 	{
 		f = 0.0f;
@@ -611,6 +614,41 @@ static void R_StudioCalcRotations( cl_entity_t *e, float pos[][3], vec4_t *q, ms
 	if( pseqdesc->motiontype & STUDIO_X ) pos[pseqdesc->motionbone][0] = 0.0f;
 	if( pseqdesc->motiontype & STUDIO_Y ) pos[pseqdesc->motionbone][1] = 0.0f;
 	if( pseqdesc->motiontype & STUDIO_Z ) pos[pseqdesc->motionbone][2] = 0.0f;
+}
+
+/*
+=============
+R_StudioCheckBones
+
+A bone matrix with a NaN, an infinity or an absurd number (a bad animation, a bad origin) turns
+every vertex of the model into one and can leave the GPU stuck for good. A bad bone collapses
+its vertices to a point: nothing of it is drawn.
+=============
+*/
+static void R_StudioCheckBones( void )
+{
+	static int reported;
+	const int n = bound( 0, m_pStudioHeader->numbones, MAXSTUDIOBONES );
+
+	for( int i = 0; i < n; i++ )
+	{
+		qboolean sane = true;
+
+		for( int r = 0; r < 3; r++ )
+			for( int c = 0; c < 4; c++ )
+				sane = sane && GX_FloatSane( g_studio.bonestransform[i][r][c] );
+
+		if( sane )
+			continue;
+
+		if( reported++ < 8 )
+			gEngfuncs.Con_Printf( S_ERROR "[STUDIO] bone %d of %s has a NaN/inf/huge matrix, collapsed (ent %d seq %d)\n", i,
+				( RI.currententity && RI.currententity->model ) ? RI.currententity->model->name : "?",
+				RI.currententity ? RI.currententity->index : -1, RI.currententity ? RI.currententity->curstate.sequence : -1 );
+
+		memset( g_studio.bonestransform[i], 0, sizeof( matrix3x4 ));
+		Matrix3x4_Copy( g_studio.lighttransform[i], g_studio.bonestransform[i] );
+	}
 }
 
 static void R_StudioMergeBones( cl_entity_t *e, model_t *m_pSubModel )
@@ -659,6 +697,8 @@ static void R_StudioMergeBones( cl_entity_t *e, model_t *m_pSubModel )
 			}
 		}
 	}
+
+	R_StudioCheckBones();
 }
 
 static void R_StudioSetupBones( cl_entity_t *e )
@@ -795,6 +835,8 @@ static void R_StudioSetupBones( cl_entity_t *e )
 			Matrix3x4_ConcatTransforms( g_studio.lighttransform[i], g_studio.lighttransform[pbones[i].parent], bonematrix );
 		}
 	}
+
+	R_StudioCheckBones();
 }
 
 static void R_StudioSaveBones( void )
@@ -1875,7 +1917,7 @@ static void R_StudioDrawBones( void )
 
 	GX_SetTevOp( GX_TEVSTAGE0, GX_PASSCLR );
 	GX_SetTevOrder( GX_TEVSTAGE0, GX_TEXCOORDNULL, GX_TEXMAP_NULL, GX_COLOR0A0 );
-	GX_SetupVtxFormatStudio( true, false );
+	GX_SetupVtxFormatStudio( false, false ); // position only: the colour is the material's
 
 	GXColor col;
 
@@ -1928,7 +1970,7 @@ static void R_StudioDrawAttachments( void )
 	GX_SetTevOp( GX_TEVSTAGE0, GX_PASSCLR );
 	GX_SetTevOrder( GX_TEVSTAGE0, GX_TEXCOORDNULL, GX_TEXMAP_NULL, GX_COLOR0A0 );
 	GX_SetZMode( GX_FALSE, GX_ALWAYS, GX_FALSE );
-	GX_SetupVtxFormatStudio( true, false );
+	GX_SetupVtxFormatStudio( false, false ); // position only: the colour is the material's
 
 	GXColor col;
 
@@ -2363,7 +2405,7 @@ static void R_StudioRenderFinal( void )
 		GX_SetTevOp( GX_TEVSTAGE0, GX_PASSCLR );
 		GX_SetTevOrder( GX_TEVSTAGE0, GX_TEXCOORDNULL, GX_TEXMAP_NULL, GX_COLOR0A0 );
 		GX_SetZMode( GX_FALSE, GX_ALWAYS, GX_FALSE );
-		GX_SetupVtxFormatStudio( true, false );
+		GX_SetupVtxFormatStudio( false, false ); // position only: the colour is the material's
 
 		Matrix3x4_OriginFromMatrix( g_studio.rotationmatrix, origin );
 

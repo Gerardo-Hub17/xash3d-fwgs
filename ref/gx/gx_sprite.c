@@ -264,6 +264,11 @@ static void GX_DrawSpriteQuad( mspriteframe_t *frame, vec3_t org, vec3_t v_right
 {
 	vec3_t	point;
 
+	// a NaN in the quad can leave the GPU stuck for good
+	if( !GX_Vec3Sane( org ) || !GX_Vec3Sane( v_right ) || !GX_Vec3Sane( v_up ) || !GX_FloatSane( scale )
+		|| !GX_FloatSane( frame->left ) || !GX_FloatSane( frame->right ) || !GX_FloatSane( frame->up ) || !GX_FloatSane( frame->down ))
+		return;
+
 	r_stats.c_sprite_polys++;
 
 	GX_SetupVtxFormatSprite( false, true );
