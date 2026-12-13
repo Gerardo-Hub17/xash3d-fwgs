@@ -589,27 +589,32 @@ int BotProfileManager::FindVoiceBankIndex(const char *filename)
 const BotProfile *BotProfileManager::GetRandomProfile(BotDifficultyType difficulty, BotProfileTeamType team) const
 {
 #ifdef RANDOM_LONG
-	BotProfileList::const_iterator iter;
-
-	// count up valid profiles
-	int validCount = 0;
-	for (auto profile : m_profileList)
+	// Wii port: con muchos bots el grupo de la dificultad elegida se agota;
+	// en ese caso (pass 1) se acepta cualquier perfil libre.
+	for (int pass = 0; pass < 2; pass++)
 	{
-		if (profile->IsDifficulty(difficulty) && !UTIL_IsNameTaken(profile->GetName()) && profile->IsValidForTeam(team))
-			validCount++;
-	}
+		bool anyDiff = (pass == 1);
 
-	if (validCount == 0)
-		return nullptr;
-
-	// select one at random
-	int which = RANDOM_LONG(0, validCount - 1);
-	for (auto profile : m_profileList)
-	{
-		if (profile->IsDifficulty(difficulty) && !UTIL_IsNameTaken(profile->GetName()) && profile->IsValidForTeam(team))
+		// count up valid profiles
+		int validCount = 0;
+		for (auto profile : m_profileList)
 		{
-			if (which-- == 0)
-				return profile;
+			if ((anyDiff || profile->IsDifficulty(difficulty)) && !UTIL_IsNameTaken(profile->GetName()) && profile->IsValidForTeam(team))
+				validCount++;
+		}
+
+		if (validCount == 0)
+			continue;
+
+		// select one at random
+		int which = RANDOM_LONG(0, validCount - 1);
+		for (auto profile : m_profileList)
+		{
+			if ((anyDiff || profile->IsDifficulty(difficulty)) && !UTIL_IsNameTaken(profile->GetName()) && profile->IsValidForTeam(team))
+			{
+				if (which-- == 0)
+					return profile;
+			}
 		}
 	}
 

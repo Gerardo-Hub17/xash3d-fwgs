@@ -117,7 +117,8 @@ static const struct
 	{ "Cerrar",			0,  0,   0 },
 };
 
-static CVAR_DEFINE_AUTO( wii_cs_bots, "0", FCVAR_ARCHIVE, "bots to keep in a Counter-Strike game you host (0-5)" );
+static CVAR_DEFINE_AUTO( wii_cs_bots, "0", FCVAR_ARCHIVE, "bots to keep in a Counter-Strike game you host (0-20)" );
+static CVAR_DEFINE_AUTO( wii_cs_botlevel, "3", FCVAR_ARCHIVE, "bot difficulty in a Counter-Strike game you host (1 very easy .. 5 expert)" );
 
 // players 2-4 keep their settings in a saved cvar: "ir_dz stick_dz stick_sens ir_sens autoaim" in percent
 static CVAR_DEFINE_AUTO( wii_split_set1, "35 16 100 100 35", FCVAR_ARCHIVE, "split screen player 2 settings (internal)" );
@@ -1717,6 +1718,7 @@ void CL_SplitUIInit( void )
 {
 	Cvar_RegisterVariable( &wii_split_set1 );
 	Cvar_RegisterVariable( &wii_cs_bots );
+	Cvar_RegisterVariable( &wii_cs_botlevel );
 	Cvar_RegisterVariable( &wii_split_set2 );
 	Cvar_RegisterVariable( &wii_split_set3 );
 	Cvar_Get( "wii_split_lastmap", "", FCVAR_ARCHIVE, "map picked last time in the split screen lobby" );
@@ -1785,7 +1787,8 @@ enum
 	WMR_PAUSE,
 	WMR_BUTTONS,
 	WMR_TEAM,	// Counter-Strike: elegir otro equipo
-	WMR_BOTS,	// Counter-Strike: cuantos bots (0-5), solo el que hace de servidor
+	WMR_BOTS,	// Counter-Strike: cuantos bots (0-20), solo el que hace de servidor
+	WMR_BOT_LEVEL,	// Counter-Strike: dificultad de los bots (1-5), se aplica al momento
 	WMR_BOTS_OK,	// confirmar: agrega/quita los bots elegidos y reinicia la ronda
 	WMR_SAVE,
 	WMR_CHAT,
@@ -1814,7 +1817,8 @@ qboolean CL_WiiMenuActive( void )
 	return wm.open;
 }
 
-#define WM_MAX_BOTS	5	// por ahora: a ver como va la IA en la Wii
+#define WM_MAX_BOTS	20	// ademas lo limitan las plazas del servidor (maxplayers - 1)
+#define WM_BOT_LEVELS	5
 
 // Counter-Strike (y Condition Zero): no hay guardado rapido, si hay equipos y bots
 static qboolean WM_IsCS( void )
@@ -1832,6 +1836,16 @@ static int WM_BotLimit( void )
 		return 0;
 
 	return Q_min( WM_MAX_BOTS, cl.maxclients - 1 );
+}
+
+static int WM_BotLevel( void )
+{
+	return bound( 1, (int)( wii_cs_botlevel.value + 0.5f ), WM_BOT_LEVELS );
+}
+
+static void WM_ApplyBotLevel( void )
+{
+	Cbuf_AddText( va( "bot_level %d\n", WM_BotLevel( )));
 }
 
 static void WM_ApplyBots( void )
@@ -1878,8 +1892,13 @@ static void WM_BotsOnNewMap( void )
 
 	seen = cl.worldmodel;
 
-	if( WM_BotLimit() > 0 && (int)wii_cs_bots.value > 0 )
-		WM_ApplyBots();
+	if( WM_BotLimit() > 0 )
+	{
+		WM_ApplyBotLevel();
+
+		if( (int)wii_cs_bots.value > 0 )
+			WM_ApplyBots();
+	}
 }
 
 static void WM_Close( void )
@@ -1969,6 +1988,7 @@ static int WM_Rows( int *ids )
 		{
 			ids[n++] = WMR_BOTS;
 			ids[n++] = WMR_BOTS_OK;
+			ids[n++] = WMR_BOT_LEVEL;
 		}
 	}
 	else
@@ -2034,6 +2054,7 @@ static const char *WM_RowLabel( int id )
 	case WMR_TEAM:		return "Cambiar de equipo";
 	case WMR_BOTS:		return "Bots a agregar";
 	case WMR_BOTS_OK:	return "Confirmar bots y reiniciar ronda";
+	case WMR_BOT_LEVEL:	return "Dificultad de bots";
 	case WMR_SAVE:		return "Guardado rapido";
 	case WMR_CHAT:		return "Escribir chat";
 	case WMR_RESET:		return "Restaurar ajustes";
@@ -2087,6 +2108,13 @@ static qboolean WM_RowValue( int id, char *out, size_t size )
 		else
 			Q_strncpy( out, "Ninguno", size );
 		return true;
+	case WMR_BOT_LEVEL:
+		{
+			static const char *const names[WM_BOT_LEVELS] = { "Muy facil", "Facil", "Normal", "Dificil", "Experto" };
+
+			Q_snprintf( out, size, "%d - %s", WM_BotLevel(), names[WM_BotLevel() - 1] );
+		}
+		return true;
 	case WMR_BOTS_OK:
 		// los que hay ahora (los de la ultima confirmacion) y que cambia
 		v = bound( 0, (int)wii_cs_bots.value, WM_BotLimit( ));
@@ -2130,6 +2158,11 @@ static void WM_RowAdjust( int id, int dir )
 		break;
 	case WMR_PAUSE:
 		Cvar_SetValue( "wii_menu_pause", Cvar_VariableValue( "wii_menu_pause" ) != 0.0f ? 0.0f : 1.0f );
+		break;
+	case WMR_BOT_LEVEL:
+		// la dificultad si se aplica al momento: bot_level se lee en vivo y no expulsa a nadie
+		Cvar_SetValue( "wii_cs_botlevel", (float)bound( 1, WM_BotLevel() + dir, WM_BOT_LEVELS ));
+		WM_ApplyBotLevel();
 		break;
 	case WMR_BOTS:
 		// solo se elige: los bots entran al confirmar (WMR_BOTS_OK), asi no hay un cambio

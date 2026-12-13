@@ -520,6 +520,8 @@ private:
 //-----------------------------------------------------
 //
 #define MENU_PANEL_LINES 24
+#define PANEL_SLOT_AUTOBUY 11
+#define PANEL_SLOT_REBUY 12
 
 class CHudMenu : public CHudBase
 {
@@ -563,21 +565,28 @@ private:
 	struct panelline_t
 	{
 		char text[80];
-		signed char slot;	// 1..10 selectable option, 0 plain text (empty = gap)
+		signed char slot;	// 1..10 selectable option, 11/12 AUTO-BUY / RE-BUY buttons, 0 plain text (empty = gap)
 	};
 
 	bool ShowPanelFor( int menuType );
-	void OpenPanel( const char *text, bool teamMenu );
+	void OpenPanel( const char *text, bool teamMenu, int buyKind = 0 );
 	void BuildPanel( const char *text );
 	void LoadMapInfo( void );
 	void PanelMove( int dir );
-	bool SlotValid( int slot ) const { return slot >= 1 && slot <= 10 && ( m_bitsValidSlots & ( 1 << ( slot - 1 ))); }
+	bool SlotValid( int slot ) const
+	{
+		if( slot == PANEL_SLOT_AUTOBUY || slot == PANEL_SLOT_REBUY )
+			return m_iBuyKind == 1; // buttons of our own, not keys of the server menu
+
+		return slot >= 1 && slot <= 10 && ( m_bitsValidSlots & ( 1 << ( slot - 1 )));
+	}
 	void SetPanelOpen( bool open );
 	void SetTextMul( int mul );
 	static int PanelKnownMenu( const char *key );
 
 	bool m_bPanel;
 	bool m_bTeamMenu;
+	int m_iBuyKind; // 1 = main buy menu (#Buy), 2 = one of the weapon / item buy menus, 0 = other
 	int m_iPanelKind; // MENU_TEAM / MENU_CLASS_T / MENU_CLASS_CT while that stock menu is open, else 0
 	int m_nLines;
 	int m_iTitleLine;

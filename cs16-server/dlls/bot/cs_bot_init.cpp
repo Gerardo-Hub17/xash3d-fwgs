@@ -36,6 +36,8 @@ cvar_t cv_bot_show_danger            = { "bot_show_danger", "0", FCVAR_SERVER, 0
 cvar_t cv_bot_nav_edit               = { "bot_nav_edit", "0", FCVAR_SERVER, 0.0f, nullptr };
 cvar_t cv_bot_nav_zdraw              = { "bot_nav_zdraw", "4", FCVAR_SERVER, 0.0f, nullptr };
 cvar_t cv_bot_walk                   = { "bot_walk", "0", FCVAR_SERVER, 0.0f, nullptr };
+// Wii port: 1 = muy facil ... 5 = experto (sin cambios). Se lee en vivo.
+cvar_t cv_bot_level                  = { "bot_level", "3", FCVAR_SERVER, 3.0f, nullptr };
 cvar_t cv_bot_difficulty             = { "bot_difficulty", "0", FCVAR_SERVER, 0.0f, nullptr };
 cvar_t cv_bot_debug                  = { "bot_debug", "0", FCVAR_SERVER, 0.0f, nullptr };
 cvar_t cv_bot_quicksave              = { "bot_quicksave", "0", FCVAR_SERVER, 0.0f, nullptr };
@@ -104,6 +106,7 @@ void Bot_RegisterCVars()
 	CVAR_REGISTER(&cv_bot_nav_zdraw);
 	CVAR_REGISTER(&cv_bot_walk);
 	CVAR_REGISTER(&cv_bot_difficulty);
+	CVAR_REGISTER(&cv_bot_level);
 	CVAR_REGISTER(&cv_bot_debug);
 	CVAR_REGISTER(&cv_bot_quicksave);
 	CVAR_REGISTER(&cv_bot_quota);
@@ -367,4 +370,35 @@ void CCSBot::Disconnect()
 	{
 		hideProgressMeter();
 	}
+}
+
+// ---- Wii port: nivel global de dificultad (bot_level 1..5) ----
+// Se aplica sobre los perfiles en vivo, asi que no hace falta expulsar a los bots.
+//  nivel: tope de punteria, reaccion minima (s), retraso extra del primer disparo (s)
+static int BotLevel_Get()
+{
+	int lvl = (int)(cv_bot_level.value + 0.5f);
+	if (lvl < 1)
+		return 5; // cvar aun sin registrar: sin cambios
+	if (lvl > 5)
+		lvl = 5;
+	return lvl;
+}
+
+float BotLevel_SkillCap()
+{
+	static const float cap[5] = { 0.15f, 0.35f, 0.55f, 0.79f, 1.0f };
+	return cap[BotLevel_Get() - 1];
+}
+
+float BotLevel_MinReaction()
+{
+	static const float react[5] = { 1.2f, 0.8f, 0.5f, 0.3f, 0.0f };
+	return react[BotLevel_Get() - 1];
+}
+
+float BotLevel_ExtraAttackDelay()
+{
+	static const float delay[5] = { 0.6f, 0.35f, 0.2f, 0.1f, 0.0f };
+	return delay[BotLevel_Get() - 1];
 }

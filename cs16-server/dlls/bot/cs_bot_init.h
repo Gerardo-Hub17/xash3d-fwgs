@@ -37,6 +37,7 @@ extern cvar_t cv_bot_nav_edit;
 extern cvar_t cv_bot_nav_zdraw;
 extern cvar_t cv_bot_walk;
 extern cvar_t cv_bot_difficulty;
+extern cvar_t cv_bot_level;
 extern cvar_t cv_bot_debug;
 extern cvar_t cv_bot_quicksave;
 extern cvar_t cv_bot_quota;

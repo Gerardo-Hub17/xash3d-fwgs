@@ -60,6 +60,12 @@ enum BotProfileTeamType
 	BOT_TEAM_ANY
 };
 
+// Wii port: global bot level (cvar bot_level, 1..5). Defined in dlls/bot/cs_bot_init.cpp.
+// Level 5 changes nothing; lower levels cap the aim skill and slow reaction / first shot.
+float BotLevel_SkillCap();
+float BotLevel_MinReaction();
+float BotLevel_ExtraAttackDelay();
+
 class BotProfile
 {
 public:
@@ -82,7 +88,7 @@ public:
 	}
 	const char *GetName() const { return m_name; }
 	float GetAggression() const { return m_aggression; }
-	float GetSkill()      const { return m_skill; }
+	float GetSkill()      const { float c = BotLevel_SkillCap(); return (m_skill > c) ? c : m_skill; }
 	float GetTeamwork()   const { return m_teamwork; }
 	int GetWeaponPreference(int i) const { return m_weaponPreference[i]; }
 
@@ -94,8 +100,8 @@ public:
 	int GetSkin() const { return m_skin; }
 	bool IsDifficulty(BotDifficultyType diff) const;
 	int GetVoicePitch()     const { return m_voicePitch; }
-	float GetReactionTime() const { return m_reactionTime; }
-	float GetAttackDelay()  const { return m_attackDelay; }
+	float GetReactionTime() const { float r = BotLevel_MinReaction(); return (m_reactionTime > r) ? m_reactionTime : r; }
+	float GetAttackDelay()  const { return m_attackDelay + BotLevel_ExtraAttackDelay(); }
 	int GetVoiceBank()      const { return m_voiceBank; }
 	bool IsValidForTeam(BotProfileTeamType team) const;
 	bool PrefersSilencer()  const { return m_prefersSilencer; }

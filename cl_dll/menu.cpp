@@ -90,6 +90,7 @@ void CHudMenu :: InitHUDData( void )
 	m_iTitleLine = -1;
 	m_iSelLine = -1;
 	m_bTeamMenu = false;
+	m_iBuyKind = 0;
 	m_iPanelKind = 0;
 	m_szMapInfo[0] = 0;
 	SetPanelOpen( false );
@@ -284,7 +285,15 @@ int CHudMenu :: MsgFunc_ShowMenu( const char *pszName, int iSize, void *pbuf )
 		gEngfuncs.Con_Printf( "[MENU] ShowMenu teclas=0x%x tipo=%d '%.32s'\n", m_bitsValidSlots, known, g_szPrelocalisedMenuString );
 
 		if( !known || !ShowPanelFor( known ))
-			OpenPanel( g_szMenuString, false );
+		{
+			// the buy menus are drawn like the PC ones: "#Buy" is the category list
+			// (with the AUTO-BUY / RE-BUY buttons), "#Buy..." the weapon lists
+			int buyKind = 0;
+			if( !strncmp( g_szPrelocalisedMenuString, "#Buy", 4 ))
+				buyKind = !strcmp( g_szPrelocalisedMenuString, "#Buy" ) ? 1 : 2;
+
+			OpenPanel( g_szMenuString, false, buyKind );
+		}
 	}
 
 	return 1;
@@ -715,9 +724,40 @@ bool CHudMenu::ShowPanelFor( int menuType )
 	return true;
 }
 
-void CHudMenu::OpenPanel( const char *text, bool teamMenu )
+void CHudMenu::OpenPanel( const char *text, bool teamMenu, int buyKind )
 {
 	BuildPanel( text );
+
+	m_iBuyKind = buyKind;
+
+	// the category names of the PC menu (shorter than the stock text, so they also fit in big letters)
+	if( m_iBuyKind == 1 )
+	{
+		static const char *const cat[] = { "PISTOLS", "SHOTGUNS", "SMG", "RIFLES", "MACHINE GUNS", "PRIMARY AMMO", "SECONDARY AMMO", "EQUIPMENT" };
+
+		for( int i = 0; i < m_nLines; i++ )
+		{
+			if( m_Lines[i].slot >= 1 && m_Lines[i].slot <= 8 )
+				strlcpy( m_Lines[i].text, cat[m_Lines[i].slot - 1], sizeof( m_Lines[i].text ));
+			else if( m_Lines[i].slot == 10 )
+				strlcpy( m_Lines[i].text, "CANCEL", sizeof( m_Lines[i].text ));
+		}
+	}
+
+	// the PC buy menu has two buttons next to the categories: they are two more lines of the
+	// panel (reached with the D-pad after CANCEL) that the layout puts in the right column
+	if( m_iBuyKind == 1 && m_nLines + 2 <= MENU_PANEL_LINES )
+	{
+		panelline_t &a = m_Lines[m_nLines++];
+		a.slot = PANEL_SLOT_AUTOBUY;
+		strlcpy( a.text, "AUTO-BUY", sizeof( a.text ));
+
+		panelline_t &r = m_Lines[m_nLines++];
+		r.slot = PANEL_SLOT_REBUY;
+		strlcpy( r.text, "RE-BUY PREVIOUS", sizeof( r.text ));
+	}
+	else if( m_iBuyKind == 1 )
+		m_iBuyKind = 2; // no room: plain list, and no buttons that SlotValid() would accept
 
 	m_iPanelKind = 0;
 	m_bTeamMenu = teamMenu;
@@ -897,14 +937,38 @@ void CHudMenu::UserCmd_MenuOk()
 	if( !m_bPanel || !m_fMenuDisplayed || m_iSelLine < 0 )
 		return;
 
-	if( SlotValid( m_Lines[m_iSelLine].slot ))
-		SelectMenuItem( m_Lines[m_iSelLine].slot );
+	const int slot = m_Lines[m_iSelLine].slot;
+
+	if( slot == PANEL_SLOT_AUTOBUY || slot == PANEL_SLOT_REBUY )
+	{
+		if( SlotValid( slot ))
+		{
+			// the same commands the stock buttons of the VGUI buy menu run (ammo.cpp)
+			ClientCmd( slot == PANEL_SLOT_AUTOBUY ? "autobuy\n" : "rebuy\n" );
+			UserCmd_OldStyleMenuClose();
+		}
+		return;
+	}
+
+	if( SlotValid( slot ))
+		SelectMenuItem( slot );
 }
 
 void CHudMenu::UserCmd_MenuCancel()
 {
 	if( m_bPanel && m_fMenuDisplayed && SlotValid( 10 ))
 		SelectMenuItem( 10 );
+}
+
+// ASCII capitals (the buttons of the PC menus are all capitals); any other byte is left alone
+static void PanelUpper( const char *in, char *out, int outsize )
+{
+	int i = 0;
+
+	for( ; in[i] && i < outsize - 1; i++ )
+		out[i] = ( in[i] >= 'a' && in[i] <= 'z' ) ? (char)( in[i] - 32 ) : in[i];
+
+	out[i] = 0;
 }
 
 void CHudMenu::DrawPanel( float flTime )
@@ -922,19 +986,40 @@ void CHudMenu::DrawPanel( float flTime )
 	const int mx = sw / 16; // keep clear of the edge of the TV
 	int my = sh / 14;
 	const bool wantInfo = m_bTeamMenu && m_szMapInfo[0];
-	const char *title = m_iTitleLine >= 0 ? m_Lines[m_iTitleLine].text : "MENU";
+	const bool buyMain = m_iBuyKind == 1;
+	char title[80];
+
+	// PC look: an orange badge and the title on top, a separator, the buttons below. The main buy
+	// menu has a caption over the categories and a second column with AUTO-BUY / RE-BUY
+	if( buyMain )
+		strlcpy( title, "BUY MENU", sizeof( title ));
+	else
+		PanelUpper( m_iTitleLine >= 0 ? m_Lines[m_iTitleLine].text : "MENU", title, sizeof( title ));
+
+	const char *badge = NULL;
+	if( m_iBuyKind )
+		badge = "$";
+	else if( m_iPanelKind == MENU_TEAM )
+		badge = "VS";
+	else if( m_iPanelKind == MENU_CLASS_T )
+		badge = "T";
+	else if( m_iPanelKind == MENU_CLASS_CT )
+		badge = "CT";
+
+	const char *caption = buyMain ? "SHOP BY CATEGORY" : NULL;
 
 	// layout: double size letters (legible on a TV) when everything fits. The buy menus have ten
 	// lines, which did not fit with the roomy spacing and fell back to the 8 pixel letters that
 	// nobody could read: the second try keeps the double size and tightens the spacing and the
 	// margin of the screen, the normal size is the last resort
-	int mul, lh, lhS, pad, rowH, numW, colW, pw, ph, gap, blank;
-	bool info;
+	int mul, lh, lhS, pad, rowH, numW, colW, rcolW, badgeW, pw, ph, gap, blank;
+	bool info, right, shortRebuy = false;
 
 	for( int variant = 0;; variant++ )
 	{
 		int dummy;
 		const bool compact = variant == 1;
+		char up[96];
 
 		mul = variant < 2 ? 2 : 1;
 		my = compact ? sh / 30 : sh / 14;
@@ -953,39 +1038,80 @@ void CHudMenu::DrawPanel( float flTime )
 		rowH = compact ? lh + 6 : lh + lh / 2 + 2;
 		gap = compact ? 1 : 3;
 		blank = compact ? lh / 4 : lh / 2;
-		numW = DrawUtils::ConsoleStringLen( "00" );
+		numW = DrawUtils::ConsoleStringLen( "0" ) + pad; // the cell with the number of the button
 
-		// width of the option column
-		int labelW = 0;
+		// width of the option column (AUTO-BUY / RE-BUY are buttons of the right one)
+		int labelW = 0, rlabelW = 0;
 		for( int i = 0; i < m_nLines; i++ )
 		{
-			if( m_Lines[i].slot )
-				labelW = max( labelW, DrawUtils::ConsoleStringLen( m_Lines[i].text ));
+			if( !m_Lines[i].slot )
+				continue;
+
+			PanelUpper( m_Lines[i].text, up, sizeof( up ));
+
+			if( m_Lines[i].slot > 10 )
+				rlabelW = max( rlabelW, DrawUtils::ConsoleStringLen( up ));
+			else
+				labelW = max( labelW, DrawUtils::ConsoleStringLen( up ));
 		}
 
-		colW = max( labelW + numW + pad, DrawUtils::ConsoleStringLen( title )) + pad;
+		badgeW = badge ? max( lh + 4, DrawUtils::ConsoleStringLen( badge ) + pad ) : 0;
+		const int titleW = DrawUtils::ConsoleStringLen( title ) + ( badge ? badgeW + pad : 0 );
+		const int capW = caption ? DrawUtils::ConsoleStringLen( caption ) : 0;
+
+		colW = max( max( labelW + numW + pad, capW ), titleW ) + pad;
 		colW = max( colW, lh * 8 );
 
 		pw = sw - mx * 2;
 		info = wantInfo;
-		if( info )
+		right = buyMain && rlabelW > 0;
+		rcolW = 0;
+
+		if( right )
+		{
+			// left column | separator | right column. Double size letters only if it all fits
+			int need = colW + ( rlabelW + numW + pad * 2 ) + pad * 4 + 1;
+
+			// big letters: "RE-BUY PREVIOUS" is too long next to the categories, "RE-BUY" fits
+			shortRebuy = false;
+			if( need > pw && variant < 2 )
+			{
+				rlabelW = max( DrawUtils::ConsoleStringLen( "AUTO-BUY" ), DrawUtils::ConsoleStringLen( "RE-BUY" ));
+				need = colW + ( rlabelW + numW + pad * 2 ) + pad * 4 + 1;
+				shortRebuy = true;
+			}
+
+			if( need > pw && variant < 2 )
+				continue;
+
+			rcolW = max( rlabelW + numW + pad * 2, lh * 3 );
+			if( need > pw )
+				rcolW = max( pw - colW - pad * 4 - 1, lh * 3 );
+
+			pw = min( pw, colW + rcolW + pad * 4 + 1 );
+			info = false;
+		}
+		else if( info )
 		{
 			colW = min( colW, pw * 56 / 100 );
 			if( pw - colW - pad * 3 < lhS * 10 )
 				info = false;
 		}
 
-		if( !info )
+		if( !info && !right )
 		{
 			pw = min( sw - mx * 2, max( colW + pad * 2, sw * 40 / 100 ));
 			colW = pw - pad * 2;
 		}
 
-		// height: title, rows, hint
+		// height: header, caption, rows, hint
 		int bodyH = rowH + 8;
+		if( caption )
+			bodyH += lh + 4;
+
 		for( int i = 0; i < m_nLines; i++ )
 		{
-			if( i == m_iTitleLine )
+			if( i == m_iTitleLine || m_Lines[i].slot > 10 )
 				continue;
 
 			if( m_Lines[i].slot )
@@ -1015,49 +1141,72 @@ void CHudMenu::DrawPanel( float flTime )
 	FillRGBABlend( px, py, pw, ph, 0, 0, 0, 185 );
 	PanelFrame( px, py, pw, ph, 120, 120, 120 );
 
-	// title (the text size of the layout is still selected)
-	PanelText( px + pad, py + pad, title, 255, 176, 0 );
+	// header: badge + title (the text size of the layout is still selected), then the separator
+	char fit[96];
+	int tx = px + pad;
+
+	if( badge )
+	{
+		FillRGBA( px + pad, py + pad - 2, badgeW, lh + 4, 255, 140, 0, 255 );
+		PanelText( px + pad + ( badgeW - DrawUtils::ConsoleStringLen( badge )) / 2, py + pad, badge, 30, 18, 0 );
+		tx += badgeW + pad;
+	}
+
+	PanelFit( title, fit, sizeof( fit ), px + pw - pad - tx );
+	PanelText( tx, py + pad, fit, 255, 176, 0 );
 	FillRGBA( px + pad, py + pad + rowH + 1, pw - pad * 2, 1, 150, 150, 150, 255 );
+
+	// one button: the number (or key) in its own cell, then the label
+	auto button = [&]( int x0, int by, int bw, const char *key, const char *label, bool valid, bool sel )
+	{
+		char up[96], txt[96];
+
+		if( sel )
+			FillRGBABlend( x0, by, bw, rowH, 255, 140, 0, 150 );
+		else
+			FillRGBABlend( x0, by, bw, rowH, 0, 0, 0, 120 );
+
+		const int fr = sel ? 255 : valid ? 170 : 70;
+		const int fg = sel ? 200 : valid ? 105 : 70;
+		const int fb = sel ? 60 : valid ? 0 : 70;
+
+		PanelFrame( x0, by, bw, rowH, fr, fg, fb );
+		FillRGBA( x0 + numW, by + 3, 1, rowH - 6, fr, fg, fb, 255 );
+
+		const int r = sel ? 255 : valid ? 255 : 120;
+		const int g = sel ? 255 : valid ? 190 : 120;
+		const int b = sel ? 255 : valid ? 40 : 120;
+		const int ty = by + ( rowH - lh ) / 2;
+
+		PanelText( x0 + ( numW - DrawUtils::ConsoleStringLen( key )) / 2, ty, key, r, g, b );
+
+		PanelUpper( label, up, sizeof( up ));
+		PanelFit( up, txt, sizeof( txt ), bw - numW - pad - 2 );
+		PanelText( x0 + numW + pad / 2 + 2, ty, txt, r, g, b );
+	};
 
 	const int top = py + pad + rowH + 8;
 	int y = top;
 
+	if( caption )
+	{
+		PanelText( px + pad, y, caption, 255, 140, 0 );
+		y += lh + 4;
+	}
+
 	for( int i = 0; i < m_nLines; i++ )
 	{
 		const panelline_t &pl = m_Lines[i];
-		char fit[96];
 
-		if( i == m_iTitleLine )
+		if( i == m_iTitleLine || pl.slot > 10 )
 			continue;
 
 		if( pl.slot )
 		{
-			const bool valid = SlotValid( pl.slot );
-			const bool sel = i == m_iSelLine;
-			const int x0 = px + pad;
 			char num[4];
 
-			if( sel )
-				FillRGBABlend( x0, y, colW, rowH, 255, 140, 0, 150 );
-			else
-				FillRGBABlend( x0, y, colW, rowH, 0, 0, 0, 120 );
-
-			if( sel )
-				PanelFrame( x0, y, colW, rowH, 255, 200, 60 );
-			else if( valid )
-				PanelFrame( x0, y, colW, rowH, 170, 105, 0 );
-			else
-				PanelFrame( x0, y, colW, rowH, 70, 70, 70 );
-
-			const int r = sel ? 255 : valid ? 255 : 120;
-			const int g = sel ? 255 : valid ? 190 : 120;
-			const int b = sel ? 255 : valid ? 40 : 120;
-
 			snprintf( num, sizeof( num ), "%d", pl.slot == 10 ? 0 : pl.slot );
-			PanelFit( pl.text, fit, sizeof( fit ), colW - numW - pad * 2 );
-
-			PanelText( x0 + pad / 2 + 2, y + ( rowH - lh ) / 2, num, r, g, b );
-			PanelText( x0 + pad / 2 + numW + 4, y + ( rowH - lh ) / 2, fit, r, g, b );
+			button( px + pad, y, colW, num, pl.text, SlotValid( pl.slot ), i == m_iSelLine );
 
 			y += rowH + gap;
 		}
@@ -1070,9 +1219,30 @@ void CHudMenu::DrawPanel( float flTime )
 		else y += blank;
 	}
 
+	// right column of the main buy menu: vertical separator, AUTO-BUY and RE-BUY PREVIOUS
+	if( rcolW > 0 )
+	{
+		const int sepX = px + pad + colW + pad;
+		const int rx = sepX + 1 + pad;
+		int ry = top;
+
+		FillRGBA( sepX, top, 1, max( y - top - gap, rowH ), 150, 150, 150, 255 );
+
+		for( int i = 0; i < m_nLines; i++ )
+		{
+			const panelline_t &pl = m_Lines[i];
+
+			if( pl.slot <= 10 )
+				continue;
+
+			button( rx, ry, rcolW, pl.slot == PANEL_SLOT_AUTOBUY ? "A" : "R",
+				( pl.slot == PANEL_SLOT_REBUY && shortRebuy ) ? "RE-BUY" : pl.text, SlotValid( pl.slot ), i == m_iSelLine );
+			ry += rowH + gap;
+		}
+	}
+
 	// what the buttons do: big if it fits
 	const char *hint = SlotValid( 10 ) ? "Cruz: elegir   A: aceptar   B: cancelar" : "Cruz: elegir   A: aceptar";
-	char fit[96];
 
 	if( DrawUtils::ConsoleStringLen( hint ) > pw - pad * 2 )
 	{
@@ -1096,10 +1266,10 @@ void CHudMenu::DrawPanel( float flTime )
 
 		// the description in double size letters too when all of it fits, else normal size
 		const int tw = iw - pad - 4, avail = ih - pad;
-		int dmul = 2, dlh;
+		int dmul = 2, dlh, dummyW;
 
 		SetTextMul( 2 );
-		DrawUtils::ConsoleStringSize( "Wg", &numW, &dlh );
+		DrawUtils::ConsoleStringSize( "Wg", &dummyW, &dlh );
 		if( dlh < lhS )
 			dlh = lhS;
 
