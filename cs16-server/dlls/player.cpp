@@ -7914,14 +7914,15 @@ void EXT_FUNC CBasePlayer::__API_HOOK(UpdateClientData)()
 	if (pev->deadflag == DEAD_NO && gpGlobals->time > m_tmNextRadarUpdate)
 	{
 		Vector vecOrigin = pev->origin;
-		m_tmNextRadarUpdate = gpGlobals->time + 1.0f;
+		// Wii port: 4 updates a second instead of 1 (the dots of the radar lagged and jumped)
+		m_tmNextRadarUpdate = gpGlobals->time + 0.25f;
 
 #ifdef REGAMEDLL_ADD
 		if (CSGameRules()->IsFreeForAll())
 			vecOrigin = g_vecZero;
 #endif
 
-		const float flToleranceDist = 64.0f;
+		const float flToleranceDist = 16.0f;
 		if ((pev->origin - m_vLastOrigin).Length() >= flToleranceDist)
 		{
 			for (int i = 1; i <= gpGlobals->maxClients; i++)
@@ -7937,6 +7938,10 @@ void EXT_FUNC CBasePlayer::__API_HOOK(UpdateClientData)()
 				CBasePlayer *pPlayer = GetClassPtr<CCSPlayer>((CBasePlayer *)pEntity->pev);
 
 				if (pPlayer->pev->deadflag != DEAD_NO)
+					continue;
+
+				// bots have no radar to draw
+				if (pPlayer->pev->flags & FL_FAKECLIENT)
 					continue;
 
 				if (pPlayer->m_iTeam == m_iTeam)

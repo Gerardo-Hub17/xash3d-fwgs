@@ -3183,6 +3183,7 @@ void GX_BuildLightmaps( void )
 		}
 
 		GX_FixTJunctions( m );
+		gEngfuncs.Con_Printf( "[LM] %s: surfaces ready\n", m->name );
 
 		for( int j = 0; j < m->numleafs; j++ )
 			m->leafs[j+1].visframe = 0;
@@ -3190,11 +3191,16 @@ void GX_BuildLightmaps( void )
 			m->nodes[j].visframe = 0;
 	}
 
+	gEngfuncs.Con_Printf( "[LM] uploading lightmaps\n" );
 	LM_UploadBlock( false );
 
+	gEngfuncs.Con_Printf( "[LM] client GL_BuildLightmaps\n" );
 	if( gEngfuncs.drawFuncs->GL_BuildLightmaps )
 	{
 		gEngfuncs.drawFuncs->GL_BuildLightmaps( );
 	}
+
+	gEngfuncs.Con_Printf( "[LM] building the world VBO\n" );
 	GX_VBO_BuildWorld();
+	gEngfuncs.Con_Printf( "[LM] map ready\n" );
 }

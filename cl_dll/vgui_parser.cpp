@@ -59,6 +59,26 @@ char *StringCopy( const char *input )
 	return out;
 }
 
+// Strings of the scoreboard and the HUD that show up as "#Cstrike_HEALTH" when the resource files
+// could not be read. Only used when the dictionary has no entry (the files always win).
+static const struct { const char *key; const char *text; } g_BuiltinStrings[] =
+{
+	{ "PlayerPing", "Latency" },
+	{ "PlayerDeath", "Deaths" },
+	{ "PlayerScore", "Score" },
+	{ "Cstrike_ACCOUNT", "Money" },
+	{ "Cstrike_HEALTH", "Health" },
+	{ "Cstrike_DEAD", "*DEAD*" },
+	{ "Cstrike_BOMB", "Bomb" },
+	{ "Cstrike_VIP", "VIP" },
+	{ "Cstrike_DEFUSE_KIT", "Defuse Kit" },
+	{ "Cstrike_ScoreBoard_Ter", "Terrorists" },
+	{ "Cstrike_ScoreBoard_CT", "Counter-Terrorists" },
+	{ "Cstrike_ScoreBoard_Player", "%s1 - %s2 player" },
+	{ "Cstrike_ScoreBoard_Players", "%s1 - %s2 players" },
+	{ "Spectators", "Spectators" },
+};
+
 const char *Localize( const char *szStr )
 {
 	if( szStr )
@@ -77,6 +97,15 @@ const char *Localize( const char *szStr )
 
 		if( i != hashed_cmds.InvalidIndex() )
 			return hashed_cmds[i];
+
+		if( *szStr == '#' )
+		{
+			for( size_t k = 0; k < sizeof( g_BuiltinStrings ) / sizeof( g_BuiltinStrings[0] ); k++ )
+			{
+				if( !stricmp( szStr + 1, g_BuiltinStrings[k].key ))
+					return g_BuiltinStrings[k].text;
+			}
+		}
 	}
 
 	return szStr;
@@ -142,11 +171,19 @@ static void Localize_AddToDictionary( const char *name, const char *lang )
 		if( len < 4 )
 			goto error;
 
-		int ansiLength = len + 1;
-		uchar16 *autf16 = new uchar16[len/2 + 1];
+		// The file is UTF-16 little endian. A memcpy into uchar16 only works on a little endian CPU:
+		// on the Wii (big endian) every character came out byte swapped ("lang" read as U+226C...),
+		// the header check failed and no string of the game was ever localized (#Cstrike_HEALTH...).
+		// The characters are put together from their bytes, whatever the CPU order is.
+		const unsigned char *src = reinterpret_cast<const unsigned char *>( pFileBuf ) + 2;
+		const int nchars = ( len - 2 ) / 2;
+		const int ansiLength = nchars * 3 + 1; // a UTF-16 unit takes at most 3 bytes in UTF-8
+		uchar16 *autf16 = new uchar16[nchars + 1];
 
-		memcpy( autf16, pFileBuf + 2, len - 2 );
-		autf16[len/2-1] = 0; //null terminator
+		for( int c = 0; c < nchars; c++ )
+			autf16[c] = (uchar16)( src[c * 2] | ( src[c * 2 + 1] << 8 ));
+
+		autf16[nchars] = 0; //null terminator
 
 		afile = new char[ansiLength]; // save original pointer, so we can free it later
 
@@ -226,6 +263,8 @@ static void Localize_AddToDictionary( const char *name, const char *lang )
 			i++;
 		}
 	}
+
+	gEngfuncs.Con_Printf( "[LOCALIZE] %s: %d strings\n", filename, i );
 
 error:
 	if( isUtf16 && afile )

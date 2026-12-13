@@ -333,8 +333,19 @@ int CHudRadar::Draw(float flTime)
 			DrawUtils::UnpackRGB( r, g, b, RGB_WHITE );
 		}
 
+		// The server only sends the position of a teammate once a second (and after 64 units), so
+		// the dot jumped and lagged behind. A teammate that is in the client's view is placed where
+		// his entity really is, every frame.
+		Vector origin = g_PlayerExtraInfo[i].origin;
+		cl_entity_t *ent = gEngfuncs.GetEntityByIndex( i );
+		cl_entity_t *local = gEngfuncs.GetLocalPlayer();
+
+		if( ent && local && ent != local && ent->index == i && ent->curstate.messagenum == local->curstate.messagenum &&
+			!( ent->curstate.effects & EF_NODRAW ))
+			origin = ent->origin;
+
 		// calc radar position
-		Vector pos = WorldToRadar(gHUD.m_vecOrigin, g_PlayerExtraInfo[i].origin, gHUD.m_vecAngles);
+		Vector pos = WorldToRadar(gHUD.m_vecOrigin, origin, gHUD.m_vecAngles);
 
 		DrawZAxis( pos, r, g, b, 255 );
 	}

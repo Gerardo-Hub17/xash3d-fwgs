@@ -153,7 +153,11 @@ static void Mod_UnloadTextures( model_t *mod )
 	case mod_sprite:
 		break;
 	default:
-		Assert( 0 );
+		// mod_bad: a model whose load failed (out of memory, unknown format...) is freed in that
+		// state when the server disconnects or the map changes. It has no textures to free, and
+		// the Assert here turned a harmless cleanup into "Host_Error: assert failed" (crash on
+		// disconnecting from a map).
+		gEngfuncs.Con_Printf( "[MODEL] %s freed with type %d (load had failed), nothing to unload\n", mod->name, (int)mod->type );
 		break;
 	}
 }
