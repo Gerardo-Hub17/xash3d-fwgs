@@ -103,6 +103,7 @@ enum
 	ROW_XH_COLOR,	// crosshair colour, index in ui_xh_colors
 	ROW_SWING,	// melee by shaking the Nunchuk: 0 = no, 1 = button or gesture, 2 = gesture only
 	ROW_SWING_SENS,	// gesture sensitivity, percent
+	ROW_SMOOTH,	// smoothing of the camera stick and the weapon: 0 = off, 1 = on
 	ROW_CLOSE,
 	ROW_COUNT
 };
@@ -143,6 +144,7 @@ static const struct
 	{ "Color de la mira",		0,  7,   1 },
 	{ "Palanca con gesto",		0,  2,   1 },
 	{ "Fuerza del gesto",		30, 250, 10 },
+	{ "Suavizado",			0,  1,   1 },
 	{ "Cerrar",			0,  0,   0 },
 };
 
@@ -150,11 +152,11 @@ static const struct
 static CVAR_DEFINE_AUTO( wii_xhair_size, "100", FCVAR_ARCHIVE, "crosshair size in percent (split screen menu)" );
 static CVAR_DEFINE_AUTO( wii_xhair_color, "0", FCVAR_ARCHIVE, "crosshair colour, 0 = the weapon's own (split screen menu)" );
 
-// players 2-4 keep their settings in a saved cvar: "ir_dz stick_dz stick_sens ir_sens autoaim xh_size xh_color swing swing_sens" in percent
+// players 2-4 keep their settings in a saved cvar: "ir_dz stick_dz stick_sens ir_sens autoaim xh_size xh_color swing swing_sens smooth" in percent
 // (an older cvar with 7 numbers keeps the defaults of the last two)
-static CVAR_DEFINE_AUTO( wii_split_set1, "35 16 100 100 35 100 0 0 100", FCVAR_ARCHIVE, "split screen player 2 settings (internal)" );
-static CVAR_DEFINE_AUTO( wii_split_set2, "35 16 100 100 35 100 0 0 100", FCVAR_ARCHIVE, "split screen player 3 settings (internal)" );
-static CVAR_DEFINE_AUTO( wii_split_set3, "35 16 100 100 35 100 0 0 100", FCVAR_ARCHIVE, "split screen player 4 settings (internal)" );
+static CVAR_DEFINE_AUTO( wii_split_set1, "35 16 100 100 35 100 0 0 100 0", FCVAR_ARCHIVE, "split screen player 2 settings (internal)" );
+static CVAR_DEFINE_AUTO( wii_split_set2, "35 16 100 100 35 100 0 0 100 0", FCVAR_ARCHIVE, "split screen player 3 settings (internal)" );
+static CVAR_DEFINE_AUTO( wii_split_set3, "35 16 100 100 35 100 0 0 100 0", FCVAR_ARCHIVE, "split screen player 4 settings (internal)" );
 
 // the colours the lobby gave to its four cards: "top bottom" of each one (0-255, the hue of the shirt and the pants)
 static CVAR_DEFINE_AUTO( wii_split_colors, "20 20 170 170 85 85 215 215", FCVAR_ARCHIVE, "split screen lobby: shirt and pants hue of each player card (internal)" );
@@ -165,11 +167,11 @@ static int ui_cfg[SPLIT_MAX_PLAYERS][ROW_COUNT]; // percent, for players 2-4
 
 static void UI_LoadCfg( int player )
 {
-	int v[ROW_CFG_COUNT] = { 35, 16, 100, 100, 35, 100, 0, 0, 100 };
+	int v[ROW_CFG_COUNT] = { 35, 16, 100, 100, 35, 100, 0, 0, 100, 0 };
 	int i;
 
 	if( player > 0 && player < SPLIT_MAX_PLAYERS )
-		sscanf( ui_cfgvars[player]->string, "%d %d %d %d %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8] );
+		sscanf( ui_cfgvars[player]->string, "%d %d %d %d %d %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8], &v[9] );
 
 	for( i = 0; i < ROW_CFG_COUNT; i++ )
 		ui_cfg[player][i] = bound( ui_rows[i].min, v[i], ui_rows[i].max );
@@ -177,14 +179,14 @@ static void UI_LoadCfg( int player )
 
 static void UI_SaveCfg( int player )
 {
-	char s[96];
+	char s[112];
 
 	if( player < 1 || player >= SPLIT_MAX_PLAYERS )
 		return;
 
-	Q_snprintf( s, sizeof( s ), "%d %d %d %d %d %d %d %d %d", ui_cfg[player][0], ui_cfg[player][1],
+	Q_snprintf( s, sizeof( s ), "%d %d %d %d %d %d %d %d %d %d", ui_cfg[player][0], ui_cfg[player][1],
 		ui_cfg[player][2], ui_cfg[player][3], ui_cfg[player][4], ui_cfg[player][5], ui_cfg[player][6],
-		ui_cfg[player][7], ui_cfg[player][8] );
+		ui_cfg[player][7], ui_cfg[player][8], ui_cfg[player][9] );
 	Cvar_DirectSet( ui_cfgvars[player], s );
 }
 
@@ -204,6 +206,7 @@ static int UI_GetRow( int player, int row )
 		case ROW_XH_COLOR:	return bound( 0, (int)wii_xhair_color.value, (int)UI_XH_COLORS - 1 );
 		case ROW_SWING:		return bound( 0, (int)Cvar_VariableValue( "wii_swing" ), 2 );
 		case ROW_SWING_SENS:	return bound( ui_rows[ROW_SWING_SENS].min, (int)( Cvar_VariableValue( "wii_swing_sens" ) + 0.5f ), ui_rows[ROW_SWING_SENS].max );
+		case ROW_SMOOTH:	return Cvar_VariableValue( "wii_smooth" ) > 0.0f ? 1 : 0;
 		}
 
 		return 0;
@@ -234,6 +237,7 @@ static void UI_SetRow( int player, int row, int value )
 		case ROW_XH_COLOR:	Cvar_SetValue( "wii_xhair_color", (float)value ); break;
 		case ROW_SWING:		Cvar_SetValue( "wii_swing", (float)value ); break;
 		case ROW_SWING_SENS:	Cvar_SetValue( "wii_swing_sens", (float)value ); break;
+		case ROW_SMOOTH:	Cvar_SetValue( "wii_smooth", (float)value ); break;
 		}
 
 		return;
@@ -244,6 +248,15 @@ static void UI_SetRow( int player, int row, int value )
 
 	if( row == ROW_AUTOAIM )
 		SV_SplitSetAutoaim( player, (float)value );
+}
+
+// smoothing of the camera stick and the weapon of a player (0 = off)
+int CL_SplitUISmooth( int player )
+{
+	if( player < 0 || player >= SPLIT_MAX_PLAYERS )
+		return 0;
+
+	return UI_GetRow( player, ROW_SMOOTH ) ? 1 : 0;
 }
 
 void CL_SplitUIConfig( int player, float *ir_dz, float *stick_dz, float *stick_sens, float *ir_sens, float *autoaim, int *swing, float *swing_sens )
@@ -340,6 +353,12 @@ static void UI_MenuAdjust( int player, int dir )
 	if( row == ROW_SWING )
 	{
 		UI_SetRow( player, row, ( cur + dir + 3 ) % 3 );
+		return;
+	}
+
+	if( row == ROW_SMOOTH )
+	{
+		UI_SetRow( player, row, cur ? 0 : 1 );
 		return;
 	}
 
@@ -477,6 +496,8 @@ static void UI_DrawMenu( int player, int x, int y, int w, int h )
 
 				Q_snprintf( text, sizeof( text ), sel ? "< %s >" : "%s", names[bound( 0, UI_GetRow( player, i ), 2 )] );
 			}
+			else if( i == ROW_SMOOTH )
+				Q_snprintf( text, sizeof( text ), sel ? "< %s >" : "%s", UI_GetRow( player, i ) ? "Si" : "No" );
 			else Q_snprintf( text, sizeof( text ), sel ? "< %d%% >" : "%d%%", UI_GetRow( player, i ));
 			UI_TextRight( px + pw - 8, ry, text, r, g, b );
 		}
@@ -2950,6 +2971,7 @@ enum
 	WMR_SWING,	// palanca por gesto
 	WMR_SWING_DEV,
 	WMR_SWING_SENS,
+	WMR_SMOOTH,	// suavizado de la camara y el arma
 	WMR_PAUSE,
 	WMR_BUTTONS,
 	WMR_SAVE,
@@ -3053,6 +3075,8 @@ static int WM_Rows( int *ids )
 		}
 	}
 
+	ids[n++] = WMR_SMOOTH;
+
 	if( cl.maxclients <= 1 )
 		ids[n++] = WMR_PAUSE;
 
@@ -3114,6 +3138,7 @@ static const char *WM_RowLabel( int id )
 	case WMR_SWING:		return "Palanca por gesto";
 	case WMR_SWING_DEV:	return "Gesto con";
 	case WMR_SWING_SENS:	return "Sensibilidad del gesto";
+	case WMR_SMOOTH:	return "Suavizado";
 	case WMR_PAUSE:		return "Pausar al abrir el menu";
 	case WMR_BUTTONS:	return "Configurar botones";
 	case WMR_SAVE:		return "Guardado rapido";
@@ -3158,6 +3183,9 @@ static qboolean WM_RowValue( int id, char *out, size_t size )
 		case 2:		Q_strncpy( out, "Los dos", size ); break;
 		default:	Q_strncpy( out, "Nunchuk", size ); break;
 		}
+		return true;
+	case WMR_SMOOTH:
+		Q_strncpy( out, Cvar_VariableValue( "wii_smooth" ) > 0.0f ? "Si" : "No", size );
 		return true;
 	case WMR_PAUSE:
 		Q_strncpy( out, Cvar_VariableValue( "wii_menu_pause" ) != 0.0f ? "Si" : "No", size );
@@ -3204,6 +3232,9 @@ static void WM_RowAdjust( int id, int dir, int mul_step )
 		v = ( (int)Cvar_VariableValue( "wii_swing_dev" ) + dir + 3 ) % 3;
 		Cvar_SetValue( "wii_swing_dev", (float)v );
 		break;
+	case WMR_SMOOTH:
+		Cvar_SetValue( "wii_smooth", Cvar_VariableValue( "wii_smooth" ) > 0.0f ? 0.0f : 1.0f );
+		break;
 	case WMR_PAUSE:
 		Cvar_SetValue( "wii_menu_pause", Cvar_VariableValue( "wii_menu_pause" ) != 0.0f ? 0.0f : 1.0f );
 		break;
@@ -3222,6 +3253,7 @@ static void WM_ResetSettings( void )
 	Cvar_SetValue( "wii_swing", 0.0f );
 	Cvar_SetValue( "wii_swing_dev", 0.0f );
 	Cvar_SetValue( "wii_swing_sens", 100.0f );
+	Cvar_SetValue( "wii_smooth", 0.0f );
 	Cvar_SetValue( "wii_menu_pause", 1.0f );
 }
 

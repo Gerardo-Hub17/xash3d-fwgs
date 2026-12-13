@@ -75,7 +75,8 @@ static CVAR_DEFINE_AUTO( wii_mouse_sens, "2", FCVAR_ARCHIVE, "USB mouse look spe
 static CVAR_DEFINE_AUTO( wii_mouse_invert, "0", FCVAR_ARCHIVE, "invert the USB mouse vertical look" );
 static CVAR_DEFINE_AUTO( wii_mouse_zoom, "1", FCVAR_ARCHIVE, "slow the USB mouse down when the field of view is zoomed in" );
 static CVAR_DEFINE_AUTO( wii_mouse_menu_sens, "1", FCVAR_ARCHIVE, "USB mouse cursor speed in the menus" );
-static CVAR_DEFINE_AUTO( wii_stick_smooth, "0.012", FCVAR_ARCHIVE, "Classic/GameCube look smoothing in seconds (0 = off)" );
+static CVAR_DEFINE_AUTO( wii_stick_smooth, "0.012", FCVAR_ARCHIVE, "Classic/GameCube look smoothing in seconds, used when wii_smooth is on" );
+static CVAR_DEFINE_AUTO( wii_smooth, "0", FCVAR_ARCHIVE, "input smoothing of the camera stick and the weapon (0 = off: the controls answer at once, 1 = on: softer but with a little delay)" );
 static CVAR_DEFINE_AUTO( wii_stick_curve, "1.7", FCVAR_ARCHIVE, "Classic/GameCube look response curve (1 = linear, higher = finer aim near the centre)" );
 static CVAR_DEFINE_AUTO( wii_stick_yawspeed, "190", FCVAR_ARCHIVE, "Classic/GameCube turn speed at full stick, degrees per second" );
 static CVAR_DEFINE_AUTO( wii_stick_pitchspeed, "120", FCVAR_ARCHIVE, "Classic/GameCube pitch speed at full stick, degrees per second" );
@@ -831,6 +832,7 @@ Cvar_RegisterVariable( &wii_nunchuk_sens );
 	Cvar_RegisterVariable( &wii_mouse_zoom );
 	Cvar_RegisterVariable( &wii_mouse_menu_sens );
 	Cvar_RegisterVariable( &wii_stick_smooth );
+	Cvar_RegisterVariable( &wii_smooth );
 	Cvar_RegisterVariable( &wii_stick_curve );
 	Cvar_RegisterVariable( &wii_stick_yawspeed );
 	Cvar_RegisterVariable( &wii_stick_pitchspeed );
@@ -1674,7 +1676,8 @@ suave) cuando hay un enemigo cerca de la mira.
 void OGC_StickLookMove( float *pitch, float *yaw )
 {
     float dt = bound( 0.0f, (float)host.realframetime, 0.1f );
-    float tau = bound( 0.0f, wii_stick_smooth.value, 0.5f );
+    // wii_smooth 0: the camera follows the stick at once; 1: low-pass filter of at least 35 ms
+    float tau = ( wii_smooth.value > 0.0f ) ? bound( 0.035f, wii_stick_smooth.value, 0.5f ) : 0.0f;
     float k = ( tau > 0.0f ) ? 1.0f - expf( -dt / tau ) : 1.0f;
     float speed = 1.0f, dy = 0.0f, dp = 0.0f, ay, ap, ang;
     qboolean moving;
@@ -2414,10 +2417,10 @@ void OGC_ApplyPointerToViewModel( cl_entity_t *view )
     if( isnan( px ) || isinf( px ) ) px = 0.0f;
     if( isnan( py ) || isinf( py ) ) py = 0.0f;
 
-    // filtro exponencial hacia el objetivo (wii_gun_smooth <= 0 -> sin filtro)
-    if( wii_gun_smooth.value > 0.0f )
+    // filtro exponencial hacia el objetivo (sin filtro si wii_smooth esta apagado)
+    if( wii_smooth.value > 0.0f )
     {
-        k = 1.0f - expf( -(float)host.realframetime * wii_gun_smooth.value );
+        k = 1.0f - expf( -(float)host.realframetime * ( wii_gun_smooth.value > 0.0f ? wii_gun_smooth.value : 12.0f ));
         k = bound( 0.0f, k, 1.0f );
     }
     else k = 1.0f;
@@ -3994,9 +3997,24 @@ qboolean OGC_PlayerInput( int port, int player, float dt, const ogc_psettings_t 
 	// look with a stick (not for the Nunchuk, it points)
 	if( !ir_turn )
 	{
-		float tx, ty;
+		static float f_look[SPLIT_MAX_PLAYERS][2];
+		float tx, ty, k = 1.0f;
 
 		OGC_ShapeLookEx( ps.rx, ps.ry, stdz, &tx, &ty );
+
+		// the smoothing of the player (menu): same filter as player 1 has
+		if( cfg->smooth && dt > 0.0f )
+			k = bound( 0.0f, 1.0f - expf( -dt / 0.035f ), 1.0f );
+
+		f_look[player][0] += ( tx - f_look[player][0] ) * k;
+		f_look[player][1] += ( ty - f_look[player][1] ) * k;
+
+		if( tx == 0.0f && fabsf( f_look[player][0] ) < 0.002f ) f_look[player][0] = 0.0f;
+		if( ty == 0.0f && fabsf( f_look[player][1] ) < 0.002f ) f_look[player][1] = 0.0f;
+
+		tx = f_look[player][0];
+		ty = f_look[player][1];
+
 		out->dyaw   -= tx * wii_ir_yawspeed.value * stsens * dt;
 		out->dpitch -= ty * wii_ir_pitchspeed.value * stsens * dt;
 	}

@@ -1263,6 +1263,7 @@ void CL_SplitUIInit( void );
 void CL_SplitUIFrame( void );
 qboolean CL_SplitMenuOpen( int player );
 qboolean CL_SplitUIInput( int player, unsigned ui );
+int CL_SplitUISmooth( int player );
 void CL_SplitUIConfig( int player, float *ir_dz, float *stick_dz, float *stick_sens, float *ir_sens, float *autoaim, int *swing, float *swing_sens );
 void CL_SplitUIPlayerStarted( int player );
 int CL_SplitPortOf( int player );

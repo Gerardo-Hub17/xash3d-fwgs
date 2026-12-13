@@ -466,6 +466,7 @@ void CL_SplitFrame( void )
 			CL_SplitUIConfig( i, &cfg.ir_deadzone, &cfg.stick_deadzone, &cfg.stick_sens, &cfg.ir_sens, &autoaim,
 				&cfg.swing, &cfg.swing_sens );
 			cfg.melee = CL_SplitWeaponIsMelee( i );
+			cfg.smooth = CL_SplitUISmooth( i );
 
 			// the game turned the player (spawn, teleport): start from those angles
 			if( SV_SplitTakeAngles( i, forced ))
@@ -1045,7 +1046,8 @@ static qboolean CL_SplitSetupViewModel( int player, int entindex, const vec3_t o
 	if( p->pointer )
 	{
 		float fx, fy, tx, ty, kk = 1.0f;
-		const float smooth = CL_SplitCvar( "wii_gun_smooth", 0.0f );
+		// the weapon follows the pointer at once unless the player turned the smoothing on in its menu
+		const float smooth = CL_SplitUISmooth( player ) ? Q_max( 12.0f, CL_SplitCvar( "wii_gun_smooth", 0.0f )) : 0.0f;
 		const float sway = CL_SplitCvar( "wii_ir_gunsway", 0.0f );
 		const float shift = CL_SplitCvar( "wii_gun_shift", 0.0f );
 
