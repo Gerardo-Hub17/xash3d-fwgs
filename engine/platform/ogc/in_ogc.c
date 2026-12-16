@@ -829,6 +829,11 @@ static void *OGC_WatchdogMain( void *arg )
 
 		stalled += 250;
 
+		// a GPU that has read the whole FIFO and still waits for the rest of a command: give it
+		// the bytes it lacks instead of waiting for the crash screen (checks the GPU state itself)
+		if( wii_hangtrap.value >= 1.0f && stalled >= 1500 && ogc_wd_main )
+			OGC_GXUnstick( stalled );
+
 		if( wii_hangtrap.value >= 1.0f && stalled >= (u32)( wii_hangtrap.value * 1000.0f ) && ogc_wd_main )
 		{
 			// before the screen: is the GPU stuck (and in which draw), or is it the CPU?

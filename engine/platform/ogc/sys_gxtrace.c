@@ -23,6 +23,7 @@ If the GPU is idle and the FIFO empty the problem is not in the GPU. The lines g
 #include "platform/platform.h"
 
 #include <stdint.h>
+#include <unistd.h>
 
 static const char *gxt_label = "start";
 static int gxt_a, gxt_b;
@@ -133,6 +134,85 @@ void OGC_GXHangReport( void )
 			i, r->wt, r->label ? r->label : "?", r->a, r->b, r->prim, r->fmt, r->cnt );
 	}
 }
+
+/*
+A GPU that has read the whole FIFO (nothing pending, read unit idle) but whose command unit is
+not idle is in the middle of a command and waits for the rest of it. This is what a draw that
+announces more vertices than the CPU wrote looks like: the GPU eats everything that follows,
+the GX_DrawDone command included, and the finish interrupt that the main thread sleeps for
+never comes. Feeding it zeros finishes the command (a zero is a vertex at the origin, or a NOP
+if the stream is already back in step), the command unit goes idle and a new finish command
+wakes the main thread. The frame is garbage from that draw on, the game goes on.
+
+The zeros are fed in small steps and the command unit is looked at after each one, so the
+number of bytes that were needed is known: it is the size of what that draw was missing.
+Called by the watchdog thread (the main thread is asleep inside GX_DrawDone, nobody else writes to
+the FIFO). Up to 3 attempts per stall; if it does not work the watchdog shows the crash screen as before.
+*/
+static void gxt_pad( uint32_t bytes )
+{
+	uint32_t i;
+
+	for( i = 0; i < bytes / 4; i++ )
+		GX_Color1u32( 0 );
+
+	GX_Flush();
+}
+
+qboolean OGC_GXUnstick( unsigned int stalled_ms )
+{
+	static unsigned int prev, attempts;
+	uint32_t status = GX_CP[0];
+	const uint32_t dist = (( uint32_t )GX_CP[25] << 16 ) | GX_CP[24];
+	uint32_t total = 0, i;
+
+	if( stalled_ms <= prev )
+		attempts = 0; // a new stall
+
+	prev = stalled_ms;
+
+	if( attempts >= 3 )
+		return false;
+
+	// the CPU is the one that is slow, or the GPU still has data to work through: not this
+	if( dist != 0 || ( status & 8 ))
+		return false;
+
+	if( attempts == 0 )
+		OGC_GXHangReport();
+
+	attempts++;
+	OGC_DebugPrint( "[GXHANG] the GPU has read the whole FIFO and waits for the rest of a command (status 0x%02x): feeding it zeros, attempt %u\n",
+		status, attempts );
+
+	for( i = 0; i < 400; i++ )
+	{
+		const uint32_t step = ( i < 64 ) ? 32 : ( i < 192 ) ? 256 : 2048;
+
+		gxt_pad( step );
+		total += step;
+		usleep( 1000 );
+
+		status = GX_CP[0];
+
+		if( status & 8 )
+			break;
+	}
+
+	if( status & 8 )
+	{
+		OGC_DebugPrint( "[GXHANG] the GPU was missing about %u bytes of a command (%u at 24 bytes a vertex): it is back, finishing the frame\n",
+			total, total / 24 );
+		GX_SetDrawDone(); // the finish command of the main thread was eaten: send another
+		OGC_DebugFlush();
+		return true;
+	}
+
+	OGC_DebugPrint( "[GXHANG] %u bytes of zeros did not free the GPU (status 0x%02x)\n", total, status );
+	OGC_DebugFlush();
+	return false;
+}
 #else
 void OGC_GXHangReport( void ) { }
+qboolean OGC_GXUnstick( unsigned int stalled_ms ) { (void)stalled_ms; return false; }
 #endif // XASH_OGC_GXTRACE
