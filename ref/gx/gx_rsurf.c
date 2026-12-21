@@ -2176,7 +2176,9 @@ static void R_DrawTextureChains( void )
 	for( msurface_t *s = skychain; s != NULL; s = s->texturechain )
 		R_AddSkyBoxSurface( s );
 
-	if( skychain )
+	/* las nubes son solo del cielo esferico estilo Quake; con skybox de 6 caras dibujaban una capa
+	   (solid_sky/alpha_sky sin textura) encima del cielo */
+	if( skychain && FBitSet( tr.world->flags, FWORLD_SKYSPHERE ) && !FBitSet( tr.world->flags, FWORLD_CUSTOM_SKYBOX ))
 		R_DrawClouds();
 
 	/* NO anular skychain aqui: R_DrawWorld lo necesita para dibujar el skybox */

@@ -286,8 +286,37 @@ int CHudRadar::Draw(float flTime)
 		 gHUD.m_fPlayerDead )
 		return 1;
 
+	// The index of the local player is read from the engine: m_iPlayerNum is only filled in
+	// InitHUDData and stays 0 when the connection is not finished yet, which made the radar compare
+	// the teams against an empty slot.
+	cl_entity_t *localEnt = gEngfuncs.GetLocalPlayer();
+	if( localEnt && localEnt->index >= 1 && localEnt->index <= MAX_PLAYERS )
+		gHUD.m_Scoreboard.m_iPlayerNum = localEnt->index;
+
+	// The angles that HUD_UpdateClientData receives include the offset of the Wii pointer: the dots
+	// moved when the pointer went to the sides although the view did not turn. The radar turns with
+	// the real view of the camera.
+	Vector radarAngles = gHUD.m_vecAngles;
+	{
+		vec3_t va;
+		gEngfuncs.GetViewAngles( va );
+		radarAngles = Vector( va[0], va[1], va[2] );
+	}
+
 	int iTeamNumber = g_PlayerExtraInfo[ gHUD.m_Scoreboard.m_iPlayerNum ].teamnumber;
 	int r, g, b;
+	static float s_flNextRadarLog = 0.0f;
+	static int s_iRadarLogs = 0;
+	const bool bRadarLog = s_iRadarLogs < 24 && flTime >= s_flNextRadarLog;
+
+	if( bRadarLog )
+	{
+		s_flNextRadarLog = flTime + 4.0f;
+		s_iRadarLogs++;
+		gEngfuncs.Con_Printf( "[RADAR] local=%d team=%d origin=(%.0f %.0f %.0f) yaw=%.0f hudyaw=%.0f radius=%.0f scale=%.2f render=%d\n",
+			gHUD.m_Scoreboard.m_iPlayerNum, iTeamNumber, gHUD.m_vecOrigin.x, gHUD.m_vecOrigin.y, gHUD.m_vecOrigin.z,
+			radarAngles.y, gHUD.m_vecAngles.y, iMaxRadius, gHUD.m_flScale, bUseRenderAPI ? 1 : 0 );
+	}
 
 	if( cl_radartype->value )
 	{
@@ -338,14 +367,22 @@ int CHudRadar::Draw(float flTime)
 		// his entity really is, every frame.
 		Vector origin = g_PlayerExtraInfo[i].origin;
 		cl_entity_t *ent = gEngfuncs.GetEntityByIndex( i );
-		cl_entity_t *local = gEngfuncs.GetLocalPlayer();
+		cl_entity_t *local = localEnt;
+		bool fromEntity = false;
 
 		if( ent && local && ent != local && ent->index == i && ent->curstate.messagenum == local->curstate.messagenum &&
 			!( ent->curstate.effects & EF_NODRAW ))
+		{
 			origin = ent->origin;
+			fromEntity = true;
+		}
 
 		// calc radar position
-		Vector pos = WorldToRadar(gHUD.m_vecOrigin, origin, gHUD.m_vecAngles);
+		Vector pos = WorldToRadar(gHUD.m_vecOrigin, origin, radarAngles);
+
+		if( bRadarLog )
+			gEngfuncs.Con_Printf( "[RADAR]  #%d %s origin=(%.0f %.0f %.0f) -> (%.0f %.0f %.0f)\n", i, fromEntity ? "ent" : "msg",
+				origin.x, origin.y, origin.z, pos.x, pos.y, pos.z );
 
 		DrawZAxis( pos, r, g, b, 255 );
 	}
@@ -357,7 +394,7 @@ int CHudRadar::Draw(float flTime)
 			 g_PlayerExtraInfo[33].radarflashes &&
 			 FlashTime( flTime, &g_PlayerExtraInfo[33] ))
 		{
-			Vector pos = WorldToRadar(gHUD.m_vecOrigin, g_PlayerExtraInfo[33].origin, gHUD.m_vecAngles);
+			Vector pos = WorldToRadar(gHUD.m_vecOrigin, g_PlayerExtraInfo[33].origin, radarAngles);
 			if( g_PlayerExtraInfo[33].playerclass ) // bomb planted
 			{
 				DrawCross( pos.x, pos.y, 255, 0, 0, 255 );
@@ -379,7 +416,7 @@ int CHudRadar::Draw(float flTime)
 				continue;
 			}
 
-			Vector pos = WorldToRadar(gHUD.m_vecOrigin, g_HostageInfo[i].origin, gHUD.m_vecAngles);
+			Vector pos = WorldToRadar(gHUD.m_vecOrigin, g_HostageInfo[i].origin, radarAngles);
 			if( g_HostageInfo[i].dead )
 			{
 				DrawZAxis( pos, 255, 0, 0, 255 );

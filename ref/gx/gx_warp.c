@@ -321,10 +321,36 @@ void R_DrawSkyBox( void )
 
 	GX_SetBlendMode( GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_CLEAR );
 	GX_SetAlphaCompare( GX_ALWAYS, 0, GX_AOP_AND, GX_ALWAYS, 0 );
+
+	/* despues de lightmaps / fullbrights / detalles quedan 2 etapas TEV, otro texgen y otro culling:
+	   el cielo se dibuja con su propio estado (1 etapa, REPLACE, sin culling) */
+	const int old_cull = glState.faceCull;
+	GX_SetNumTexGens( 1 );
+	GX_SetTexCoordGen( GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY );
+	GX_SetNumTevStages( 1 );
 	GX_SetTevOp( GX_TEVSTAGE0, GX_REPLACE );
 	GX_SetTevOrder( GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR0A0 );
+	GX_SetChanVtxColor( false );
+	{ GXColor w = { 255, 255, 255, 255 }; GX_SetChanMatColor( GX_COLOR0A0, w ); }
+	GX_SetZMode( GX_TRUE, GX_LEQUAL, GX_TRUE );
+	GX_Cull( XASH_CULL_NONE );
 
 	GX_SetupVtxFormat();
+
+	static int sky_log = 0;
+	if( sky_log < 6 )
+	{
+		int have = 0, sides = 0;
+		for( int i = 0; i < SKYBOX_MAX_SIDES; i++ )
+		{
+			if( tr.skyboxTextures[i] ) have++;
+			if( RI.skyMins[0][i] < RI.skyMaxs[0][i] && RI.skyMins[1][i] < RI.skyMaxs[1][i] ) sides++;
+		}
+		sky_log++;
+		gEngfuncs.Con_Printf( "[SKY] caras con textura %d/6, caras visibles %d, farclip %.0f, esfera=%d personalizado=%d\n", have, sides,
+			RI.farClip, FBitSet( tr.world->flags, FWORLD_SKYSPHERE ) ? 1 : 0,
+			FBitSet( tr.world->flags, FWORLD_CUSTOM_SKYBOX ) ? 1 : 0 );
+	}
 
 	for( int i = 0; i < SKYBOX_MAX_SIDES; i++ )
 	{
@@ -343,6 +369,7 @@ void R_DrawSkyBox( void )
 		GX_End();
 	}
 
+	GX_Cull( old_cull );
 	GX_SetTevOp( GX_TEVSTAGE0, GX_MODULATE );
 	GX_SetTevOrder( GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR0A0 );
 

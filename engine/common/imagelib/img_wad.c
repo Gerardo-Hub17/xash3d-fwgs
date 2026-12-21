@@ -414,6 +414,46 @@ static int Image_FindBestBlack( const uint *pal )
 Image_LoadMIP
 =============
 */
+/*
+=============
+Image_FindMipPalette
+
+Where the palette of a Half-Life mip is. The format says: after the four levels, which for sizes that
+are a multiple of 8 add up to w * h * 85 / 64. A texture that was resized by a tool (a WAD made
+smaller to save memory) has sizes that are not, the levels are then smaller than that and the
+palette is not where the formula says: it was read from the middle of the pixels, "corrupted mip"
+(the default palette) or the texture was thrown out as unknown and the wall showed the checkerboard
+of a missing texture. The places that are tried: the formula, the end of the last level as the
+file itself says (offsets[3]) with its size rounded down or up, and the sum of the levels. The first
+one that has a palette of 256 colors wins; if none does, the formula is returned (the old behaviour).
+Returns -1 if the file is too small to have a palette at all.
+=============
+*/
+static int Image_FindMipPalette( const mip_t *mip, const byte *buffer, fs_offset_t filesize, int w, int h )
+{
+	const int formula = mip->offsets[0] + (( w * h * 85 ) >> 6 );
+	int sum = 0, cand[4], i;
+
+	for( i = 0; i < 4; i++ )
+		sum += Q_max( 1, w >> i ) * Q_max( 1, h >> i );
+
+	cand[0] = formula;
+	cand[1] = mip->offsets[3] + Q_max( 1, w >> 3 ) * Q_max( 1, h >> 3 );
+	cand[2] = mip->offsets[3] + (( w + 7 ) >> 3 ) * (( h + 7 ) >> 3 );
+	cand[3] = mip->offsets[0] + sum;
+
+	for( i = 0; i < 4; i++ )
+	{
+		if( cand[i] < (int)sizeof( *mip ) || cand[i] + 2 + 768 > filesize )
+			continue;
+
+		if( buffer[cand[i]] == ( 256 & 0xFF ) && buffer[cand[i] + 1] == ( 256 >> 8 ))
+			return cand[i];
+	}
+
+	return ( formula >= (int)sizeof( *mip ) && formula + 2 + 768 <= filesize ) ? formula : -1;
+}
+
 qboolean Image_LoadMIP( const char *name, const byte *buffer, fs_offset_t filesize )
 {
 	mip_t	mip;
@@ -437,12 +477,13 @@ qboolean Image_LoadMIP( const char *name, const byte *buffer, fs_offset_t filesi
 
 	memcpy( ofs, mip.offsets, sizeof( ofs ));
 	int pixels = image.width * image.height;
+	const int palofs = Image_FindMipPalette( &mip, buffer, filesize, image.width, image.height );
 
-	if( image.hint != IL_HINT_Q1 && filesize >= (int)sizeof(mip) + ((pixels * 85)>>6) + sizeof(short) + 768)
+	if( image.hint != IL_HINT_Q1 && palofs >= 0 )
 	{
 		// half-life 1.0.0.1 mip version with palette
 		fin = (byte *)buffer + mip.offsets[0];
-		pal = (byte *)buffer + mip.offsets[0] + (((image.width * image.height) * 85)>>6);
+		pal = (byte *)buffer + palofs;
 		numcolors = pal[0] | (pal[1] << 8);
 		if( numcolors != 256 ) pal = NULL; // corrupted mip ?
 		else pal += sizeof( short ); // skip colorsize
@@ -525,7 +566,9 @@ qboolean Image_LoadMIP( const char *name, const byte *buffer, fs_offset_t filesi
 				ClearBits( image.flags, IMAGE_HAS_LUMA );
 		}
 	}
-	else if( image.hint != IL_HINT_HL && filesize >= (int)sizeof(mip) + ((pixels * 85)>>6))
+	else if( image.hint != IL_HINT_HL && filesize >= (int)sizeof(mip) + Q_min(( pixels * 85 ) >> 6,
+		Q_max( 1, image.width ) * Q_max( 1, image.height ) + Q_max( 1, image.width >> 1 ) * Q_max( 1, image.height >> 1 )
+		+ Q_max( 1, image.width >> 2 ) * Q_max( 1, image.height >> 2 ) + Q_max( 1, image.width >> 3 ) * Q_max( 1, image.height >> 3 )))
 	{
 		// quake1 1.01 mip version without palette
 		fin = (byte *)buffer + mip.offsets[0];
@@ -568,6 +611,12 @@ qboolean Image_LoadMIP( const char *name, const byte *buffer, fs_offset_t filesi
 	}
 	else
 	{
+		static int rejected;
+
+		if( rejected++ < 40 )
+			Con_Printf( S_WARN "[TEX] %s: mip rejected (%dx%d, %d bytes in the file, offsets %d %d %d %d)\n", name,
+				image.width, image.height, (int)filesize, mip.offsets[0], mip.offsets[1], mip.offsets[2], mip.offsets[3] );
+
 		return false; // unknown or unsupported mode rejected
 	}
 

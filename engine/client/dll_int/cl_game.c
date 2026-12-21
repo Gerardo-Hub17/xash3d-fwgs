@@ -1123,6 +1123,34 @@ void CL_ClearWorld( void )
 	clgame.numStatics = 0;
 }
 
+#if XASH_OGC
+/*
+On a Wii the heap is chopped up by the end of a map: 15 MB can be free and still no piece of 2.7 MB
+(the log of the second map: "malloc(2700025 B) returned NULL | free inside heap 15310 KB" in
+CL_InitEdicts, which ends in "out of memory"). The two biggest blocks of the client, the entities
+(2.6 MB) and the ring of packet entities (1.3 MB), are the same for every map: they are kept when the
+map is left and handed out again for the next one, so they are never asked for again from a heap
+that is full of holes. CL_UnloadProgs gives them back for good.
+*/
+static cl_entity_t *ogc_keep_entities;
+static size_t ogc_keep_entities_size;
+static entity_state_t *ogc_keep_packets;
+static size_t ogc_keep_packets_size;
+
+static void CL_DropKeptEdicts( void )
+{
+	if( ogc_keep_entities )
+		Mem_Free( ogc_keep_entities );
+	if( ogc_keep_packets )
+		Mem_Free( ogc_keep_packets );
+
+	ogc_keep_entities = NULL;
+	ogc_keep_entities_size = 0;
+	ogc_keep_packets = NULL;
+	ogc_keep_packets_size = 0;
+}
+#endif
+
 void CL_InitEdicts( int maxclients )
 {
 	Assert( clgame.entities == NULL );
@@ -1143,8 +1171,47 @@ void CL_InitEdicts( int maxclients )
 #else
 	cls.num_client_entities = CL_UPDATE_BACKUP * CL_NUM_PACKET_ENTITIES;
 #endif
+#if XASH_OGC
+	{
+		const size_t packets = sizeof( entity_state_t ) * cls.num_client_entities;
+		const size_t entities = sizeof( cl_entity_t ) * clgame.maxEntities;
+
+		if( cls.packet_entities == NULL && ogc_keep_packets != NULL && ogc_keep_packets_size >= packets )
+		{
+			cls.packet_entities = ogc_keep_packets;
+			memset( cls.packet_entities, 0, packets );
+			ogc_keep_packets = NULL;
+			ogc_keep_packets_size = 0;
+		}
+		else
+		{
+			if( ogc_keep_packets )
+				Mem_Free( ogc_keep_packets );
+			ogc_keep_packets = NULL;
+			ogc_keep_packets_size = 0;
+			cls.packet_entities = Mem_Realloc( clgame.mempool, cls.packet_entities, packets );
+		}
+
+		if( ogc_keep_entities != NULL && ogc_keep_entities_size >= entities )
+		{
+			clgame.entities = ogc_keep_entities;
+			memset( clgame.entities, 0, entities );
+			ogc_keep_entities = NULL;
+			ogc_keep_entities_size = 0;
+		}
+		else
+		{
+			if( ogc_keep_entities )
+				Mem_Free( ogc_keep_entities );
+			ogc_keep_entities = NULL;
+			ogc_keep_entities_size = 0;
+			clgame.entities = Mem_Calloc( clgame.mempool, entities );
+		}
+	}
+#else
 	cls.packet_entities = Mem_Realloc( clgame.mempool, cls.packet_entities, sizeof( entity_state_t ) * cls.num_client_entities );
 	clgame.entities = Mem_Calloc( clgame.mempool, sizeof( cl_entity_t ) * clgame.maxEntities );
+#endif
 	clgame.static_entities = NULL; // will be initialized later
 	clgame.numStatics = 0;
 
@@ -1162,6 +1229,29 @@ void CL_FreeEdicts( void )
 {
 	ref.dllFuncs.R_ProcessEntData( false, NULL, 0 );
 
+#if XASH_OGC
+	// keep the big blocks (see CL_InitEdicts); only what is not worth keeping is freed
+	if( clgame.entities )
+	{
+		if( ogc_keep_entities )
+			Mem_Free( ogc_keep_entities );
+		ogc_keep_entities = clgame.entities;
+		ogc_keep_entities_size = sizeof( cl_entity_t ) * clgame.maxEntities;
+	}
+	clgame.entities = NULL;
+
+	if( clgame.static_entities )
+		Mem_Free( clgame.static_entities );
+	clgame.static_entities = NULL;
+
+	if( cls.packet_entities )
+	{
+		if( ogc_keep_packets )
+			Mem_Free( ogc_keep_packets );
+		ogc_keep_packets = cls.packet_entities;
+		ogc_keep_packets_size = sizeof( entity_state_t ) * cls.num_client_entities;
+	}
+#else
 	if( clgame.entities )
 		Mem_Free( clgame.entities );
 	clgame.entities = NULL;
@@ -1172,6 +1262,7 @@ void CL_FreeEdicts( void )
 
 	if( cls.packet_entities )
 		Z_Free( cls.packet_entities );
+#endif
 
 	cls.packet_entities = NULL;
 	cls.num_client_entities = 0;
@@ -4188,6 +4279,9 @@ void CL_UnloadProgs( void )
 	if( !clgame.hInstance ) return;
 
 	CL_FreeEdicts();
+#if XASH_OGC
+	CL_DropKeptEdicts();
+#endif
 	CL_FreeTempEnts();
 	CL_FreeViewBeams();
 	CL_FreeParticles();

@@ -2869,7 +2869,14 @@ static void Mod_LoadTextureData( model_t *mod, dbspmodel_t *bmod, int textureInd
 	// If texture is completely missed:
 	if( texture->gl_texturenum == 0 )
 	{
-		Con_DPrintf( S_ERROR "Unable to find %s.mip\n", mipTex.name );
+		static int missing;
+
+		// the checkerboard of a missing texture shows as small squares: say which texture it is
+		if( missing++ < 40 )
+			Con_Printf( S_WARN "[TEX] %s.mip not found or not loaded: the wall shows the checkerboard\n", mipTex.name );
+		else
+			Con_DPrintf( S_ERROR "Unable to find %s.mip\n", mipTex.name );
+
 		texture->gl_texturenum = R_GetBuiltinTexture( REF_DEFAULT_TEXTURE );
 	}
 
