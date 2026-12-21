@@ -31,6 +31,8 @@ bool CBot::Initialize(const BotProfile *profile)
 	return true;
 }
 
+float g_flBotCommandInterval = 1.0f / 30.0f;
+
 void CBot::Spawn()
 {
 	// Let CBasePlayer set some things up
@@ -43,8 +45,11 @@ void CBot::Spawn()
 	SetThink(nullptr);
 	pev->nextthink = -1;
 
-	m_flNextBotThink = gpGlobals->time + g_flBotCommandInterval;
-	m_flNextFullBotThink = gpGlobals->time + g_flBotFullThinkInterval;
+	// every bot starts in its own phase: if all of them were scheduled in the same frame
+	// (round start) they would also think together every time, one big spike per interval
+	const int botPhase = ENTINDEX(edict());
+	m_flNextBotThink = gpGlobals->time + g_flBotCommandInterval * (1.0f + float(botPhase % 7) / 7.0f);
+	m_flNextFullBotThink = gpGlobals->time + g_flBotFullThinkInterval + float((botPhase / 7) % 2) * g_flBotCommandInterval;
 	m_flPreviousCommandTime = gpGlobals->time;
 
 	m_isRunning = true;
@@ -93,11 +98,20 @@ static void BotLogSlow(CBot *bot, const char *what, double ms)
 }
 #endif
 
+#ifdef GEKKO
+// wii_prof: server time by kind (the engine keeps the table, see OGC_EntProf in in_ogc.c)
+extern "C" void OGC_EntProf(const char *classname, double dt);
+#endif
+
 void CBot::BotThink()
 {
 	if (gpGlobals->time >= m_flNextBotThink)
 	{
-		m_flNextBotThink = gpGlobals->time + g_flBotCommandInterval;
+		// schedule from the planned time and not from "now": the phase of every bot is kept and the
+		// load stays spread over the frames. If the server fell behind, do not try to catch up.
+		m_flNextBotThink += g_flBotCommandInterval;
+		if (m_flNextBotThink <= gpGlobals->time || m_flNextBotThink > gpGlobals->time + 1.0f)
+			m_flNextBotThink = gpGlobals->time + g_flBotCommandInterval;
 
 #ifdef GEKKO
 		double t0 = BotWallMs();
@@ -108,11 +122,14 @@ void CBot::BotThink()
 		double t1 = BotWallMs();
 		if (t1 - t0 >= 150.0)
 			BotLogSlow(this, "Upkeep", t1 - t0);
+		OGC_EntProf("(bot Upkeep)", (t1 - t0) * 0.001);
 #endif
 
 		if (gpGlobals->time >= m_flNextFullBotThink)
 		{
-			m_flNextFullBotThink = gpGlobals->time + g_flBotFullThinkInterval;
+			m_flNextFullBotThink += g_flBotFullThinkInterval;
+			if (m_flNextFullBotThink <= gpGlobals->time || m_flNextFullBotThink > gpGlobals->time + 1.0f)
+				m_flNextFullBotThink = gpGlobals->time + g_flBotFullThinkInterval;
 
 			ResetCommand();
 #ifdef GEKKO
@@ -123,9 +140,16 @@ void CBot::BotThink()
 			t1 = BotWallMs();
 			if (t1 - t0 >= 150.0)
 				BotLogSlow(this, "Update", t1 - t0);
+			OGC_EntProf("(bot Update)", (t1 - t0) * 0.001);
 #endif
 		}
+#ifdef GEKKO
+		t0 = BotWallMs();
+#endif
 		ExecuteCommand();
+#ifdef GEKKO
+		OGC_EntProf("(bot Command)", (BotWallMs() - t0) * 0.001);
+#endif
 	}
 }
 

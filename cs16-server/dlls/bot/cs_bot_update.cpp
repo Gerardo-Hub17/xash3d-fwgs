@@ -302,8 +302,29 @@ void CCSBot::Update()
 	const float recomputeApproachPointTolerance = 50.0f;
 	if ((m_approachPointViewPosition - pev->origin).IsLengthGreaterThan(recomputeApproachPointTolerance))
 	{
-		ComputeApproachPoints();
-		m_approachPointViewPosition = pev->origin;
+		// Wii port (wii_bot_fast): computing the approach points bends rays with up to hundreds of traces,
+		// and it was repeated each 50 units walked. The points are only looked at when the bot stands
+		// still (and the hiding state recalculates them itself), so while it runs they are only updated
+		// after a long walk, and never more than once per second.
+		bool recompute = true;
+		if (cv_wii_bot_fast.value != 0.0f)
+		{
+			static float s_nextApproach[MAX_CLIENTS + 1];
+			const int me = entindex();
+			const bool standing = pev->velocity.Make2D().IsLengthLessThan(70.0f);
+			const bool farAway = (m_approachPointViewPosition - pev->origin).IsLengthGreaterThan(400.0f);
+
+			recompute = (standing || farAway) && me >= 0 && me <= MAX_CLIENTS &&
+				(gpGlobals->time >= s_nextApproach[me] || s_nextApproach[me] > gpGlobals->time + 5.0f);
+			if (recompute)
+				s_nextApproach[me] = gpGlobals->time + 1.0f;
+		}
+
+		if (recompute)
+		{
+			ComputeApproachPoints();
+			m_approachPointViewPosition = pev->origin;
+		}
 	}
 
 	if (cv_bot_show_nav.value > 0.0f && m_lastKnownArea)

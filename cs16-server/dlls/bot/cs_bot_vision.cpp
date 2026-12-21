@@ -56,7 +56,15 @@ float StayOnLadderLine(CCSBot *me, const CNavLadder *ladder)
 // TODO: Make stiffness and turn rate constants timestep invariant.
 void CCSBot::UpdateLookAngles()
 {
-	const float deltaT = g_flBotCommandInterval;
+	// the spring/damper is integrated with the real time since the last command, in steps of at most
+	// 1/30 s: the bots now think at 20 Hz (or less) and the same step would make the aim less stable
+	float elapsed = gpGlobals->time - GetPreviousCommandTime();
+	if (elapsed < 1.0f / 60.0f)
+		elapsed = 1.0f / 60.0f;
+	else if (elapsed > 0.1f)
+		elapsed = 0.1f;
+	const int lookSteps = int(elapsed * 30.0f + 0.999f);
+	const float deltaT = elapsed / float(lookSteps);
 	float maxAccel;
 	float stiffness;
 	float damping;
@@ -162,6 +170,8 @@ void CCSBot::UpdateLookAngles()
 		}
 	}
 
+	for (int lookStep = 0; lookStep < lookSteps; lookStep++)
+	{
 	// Yaw
 	float angleDiff = NormalizeAngle(useYaw - pev->v_angle.y);
 
@@ -214,6 +224,7 @@ void CCSBot::UpdateLookAngles()
 
 		m_lookPitchVel += deltaT * accel;
 		pev->v_angle.x += deltaT * m_lookPitchVel;
+	}
 	}
 
 	// limit range - avoid gimbal lock
@@ -285,6 +296,15 @@ bool CCSBot::IsVisible(CBasePlayer *pPlayer, bool testFOV, unsigned char *visPar
 	// check feet
 	if (IsVisible(&spot, testFOV))
 		testVisParts |= FEET;
+
+	// Wii port: if neither chest, head nor feet are seen the player is behind something, and the two
+	// extra traces for the shoulders would almost never succeed (this is the most frequent case)
+	if (testVisParts == NONE && cv_wii_bot_fast.value != 0.0f)
+	{
+		if (visParts)
+			*visParts = NONE;
+		return false;
+	}
 
 	// check "edges"
 	const float edgeOffset = 13.0f;
@@ -607,7 +627,10 @@ bool CCSBot::BendLineOfSight(const Vector *eye, const Vector *point, Vector *ben
 	float length = v.Length2D();
 	v.NormalizeInPlace();
 
-	float angleInc = 10.0f;
+	// Wii port (wii_bot_fast): half of the rays and half of the points along each ray. Every ray
+	// is a trace, and this is called for every approach point of the area.
+	const bool fastBend = cv_wii_bot_fast.value != 0.0f;
+	float angleInc = fastBend ? 22.5f : 10.0f;
 	for (float angle = angleInc; angle <= 135.0f; angle += angleInc)
 	{
 		// check both sides at this angle offset
@@ -635,7 +658,7 @@ bool CCSBot::BendLineOfSight(const Vector *eye, const Vector *point, Vector *ben
 			float visibleLength = rayLength * result.flFraction;
 
 			// step along ray, checking if point is visible from ray point
-			const float bendStepSize = 50.0f;
+			const float bendStepSize = fastBend ? 100.0f : 50.0f;
 			for (float bendLength = bendStepSize; bendLength <= visibleLength; bendLength += bendStepSize)
 			{
 				// compute point along ray
@@ -694,8 +717,39 @@ CBasePlayer *CCSBot::FindMostDangerousThreat()
 #endif
 
 	m_bomber = nullptr;
-	m_closestVisibleFriend = nullptr;
-	m_closestVisibleHumanFriend = nullptr;
+
+	// Wii port (wii_bot_fast): the cheap tests go first. The potentially visible set of the eye is
+	// asked once, and the players who are in other zones of the map are skipped without any trace.
+	// The friends (who only feed "closest friend" and the counters of nearby people) are checked
+	// every third call, the previous result is kept in between.
+	const bool fastScan = cv_wii_bot_fast.value != 0.0f;
+	unsigned char *eyePvs = nullptr;
+	bool checkFriends = true;
+
+	if (fastScan)
+	{
+		static unsigned char s_friendTick[MAX_CLIENTS + 1];
+		const int me = entindex();
+		if (me >= 0 && me <= MAX_CLIENTS)
+			checkFriends = (s_friendTick[me]++ % 3) == 0;
+
+		Vector eye = GetEyePosition();
+		eyePvs = ENGINE_SET_PVS(eye);
+	}
+
+	if (checkFriends)
+	{
+		m_closestVisibleFriend = nullptr;
+		m_closestVisibleHumanFriend = nullptr;
+	}
+	else
+	{
+		// keep the old result, but never a player who is gone or dead
+		if (m_closestVisibleFriend && (!UTIL_IsValidPlayer(m_closestVisibleFriend) || !m_closestVisibleFriend->IsAlive()))
+			m_closestVisibleFriend = nullptr;
+		if (m_closestVisibleHumanFriend && (!UTIL_IsValidPlayer(m_closestVisibleHumanFriend) || !m_closestVisibleHumanFriend->IsAlive()))
+			m_closestVisibleHumanFriend = nullptr;
+	}
 
 #ifdef REGAMEDLL_ADD
 	m_isEnemySniperVisible = false;
@@ -733,9 +787,16 @@ CBasePlayer *CCSBot::FindMostDangerousThreat()
 			if ((pPlayer->pev->flags & FL_NOTARGET) || (pPlayer->pev->effects & EF_NODRAW))
 				continue;
 #endif
+			// not in the potentially visible set of my eye: it cannot be seen, no trace is needed
+			if (eyePvs && !ENGINE_CHECK_VISIBILITY(pPlayer->edict(), eyePvs))
+				continue;
+
 			// is it an enemy?
 			if (BotRelationship(pPlayer) == BOT_TEAMMATE)
 			{
+				if (!checkFriends)
+					continue;
+
 				TraceResult result;
 				UTIL_TraceLine(GetEyePosition(), pPlayer->pev->origin, ignore_monsters, ignore_glass, edict(), &result);
 				if (result.flFraction == 1.0f)

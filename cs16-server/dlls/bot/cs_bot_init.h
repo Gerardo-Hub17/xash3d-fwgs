@@ -38,6 +38,8 @@ extern cvar_t cv_bot_nav_zdraw;
 extern cvar_t cv_bot_walk;
 extern cvar_t cv_bot_difficulty;
 extern cvar_t cv_bot_level;
+extern cvar_t cv_wii_bot_hz;
+extern cvar_t cv_wii_bot_fast;
 extern cvar_t cv_bot_debug;
 extern cvar_t cv_bot_quicksave;
 extern cvar_t cv_bot_quota;

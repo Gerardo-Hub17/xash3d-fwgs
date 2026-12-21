@@ -38,6 +38,9 @@ cvar_t cv_bot_nav_zdraw              = { "bot_nav_zdraw", "4", FCVAR_SERVER, 0.0
 cvar_t cv_bot_walk                   = { "bot_walk", "0", FCVAR_SERVER, 0.0f, nullptr };
 // Wii port: 1 = muy facil ... 5 = experto (sin cambios). Se lee en vivo.
 cvar_t cv_bot_level                  = { "bot_level", "3", FCVAR_SERVER, 3.0f, nullptr };
+// Wii port: comandos por segundo de cada bot (0 = automatico: 30 hasta 4 bots, 20 con mas) y atajos de IA baratos
+cvar_t cv_wii_bot_hz                 = { "wii_bot_hz", "0", FCVAR_SERVER, 0.0f, nullptr };
+cvar_t cv_wii_bot_fast               = { "wii_bot_fast", "1", FCVAR_SERVER, 1.0f, nullptr };
 cvar_t cv_bot_difficulty             = { "bot_difficulty", "0", FCVAR_SERVER, 0.0f, nullptr };
 cvar_t cv_bot_debug                  = { "bot_debug", "0", FCVAR_SERVER, 0.0f, nullptr };
 cvar_t cv_bot_quicksave              = { "bot_quicksave", "0", FCVAR_SERVER, 0.0f, nullptr };
@@ -107,6 +110,8 @@ void Bot_RegisterCVars()
 	CVAR_REGISTER(&cv_bot_walk);
 	CVAR_REGISTER(&cv_bot_difficulty);
 	CVAR_REGISTER(&cv_bot_level);
+	CVAR_REGISTER(&cv_wii_bot_hz);
+	CVAR_REGISTER(&cv_wii_bot_fast);
 	CVAR_REGISTER(&cv_bot_debug);
 	CVAR_REGISTER(&cv_bot_quicksave);
 	CVAR_REGISTER(&cv_bot_quota);

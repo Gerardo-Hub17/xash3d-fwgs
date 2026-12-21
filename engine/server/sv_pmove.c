@@ -190,6 +190,12 @@ SV_AddLinksToPmove
 collect solid entities
 ====================
 */
+#if XASH_OGC
+// los bots (clientes falsos) no usan visents en el servidor: se evita copiar cada entidad solida
+// del area (varios cientos de physent_t por comando, 20-30 comandos por segundo y bot)
+static qboolean sv_pm_novisents;
+#endif
+
 static void SV_AddLinksToPmove( areanode_t *node, const vec3_t pmove_mins, const vec3_t pmove_maxs )
 {
 	link_t	*l, *next;
@@ -218,7 +224,11 @@ static void SV_AddLinksToPmove( areanode_t *node, const vec3_t pmove_mins, const
 		if( check->v.owner == pl || check->v.solid == SOLID_TRIGGER )
 			continue; // player or player's own missile
 
+#if XASH_OGC
+		if( !sv_pm_novisents && svgame.pmove->numvisent < MAX_PHYSENTS )
+#else
 		if( svgame.pmove->numvisent < MAX_PHYSENTS )
+#endif
 		{
 			pe = &svgame.pmove->visents[svgame.pmove->numvisent];
 			if( SV_CopyEdictToPhysEnt( pe, check ))
@@ -591,6 +601,9 @@ static void SV_SetupPMove( playermove_t *pmove, sv_client_t *cl, usercmd_t *ucmd
 	svgame.pmove->numphysent = 1;	// always have world
 	svgame.pmove->numvisent = 1;
 
+#if XASH_OGC
+	sv_pm_novisents = FBitSet( cl->flags, FCL_FAKECLIENT ) ? true : false;
+#endif
 	SV_AddLinksToPmove( sv_areanodes, absmin, absmax );
 	SV_AddLaddersToPmove( sv_areanodes, absmin, absmax );
 }
@@ -915,8 +928,12 @@ void SV_RunCmd( sv_client_t *cl, usercmd_t *ucmd, int random_seed )
 	cl->ignorecmdtime = 0.0;
 	cl->ignorecmdtime_warned = false;
 
-	// chop up very long commands
+	// chop up very long commands (los bots de la Wii mandan comandos de hasta 100 ms para gastar menos CPU)
+#if XASH_OGC
+	if( cmd.msec > ( FBitSet( cl->flags, FCL_FAKECLIENT ) ? 100 : 50 ))
+#else
 	if( cmd.msec > 50 )
+#endif
 	{
 		int	oldmsec = ucmd->msec;
 		cmd.msec = oldmsec / 2;

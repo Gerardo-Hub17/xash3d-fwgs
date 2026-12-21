@@ -30,8 +30,8 @@
 
 #include "gamerules.h"
 
-// 30 times per second, just like human clients
-constexpr float g_flBotCommandInterval = 1.0 / 30.0;
+// 30 times per second, just like human clients (20 with many bots: see CBotManager::StartFrame)
+extern float g_flBotCommandInterval;
 
 // full AI only 10 times per second
 constexpr float g_flBotFullThinkInterval = 1.0 / 10.0;
@@ -229,6 +229,7 @@ public:
 	void PrintIfWatched(char *format,...) const;
 
 	void BotThink();
+	float GetPreviousCommandTime() const { return m_flPreviousCommandTime; }
 
 #ifdef REGAMEDLL_FIXES
 	BOOL IsNetClient() { return FALSE; }

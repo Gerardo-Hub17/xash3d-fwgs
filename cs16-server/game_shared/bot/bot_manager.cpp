@@ -192,6 +192,7 @@ void CBotManager::StartFrame()
 	}
 
 	// Process each active bot
+	int botCount = 0;
 	for (int i = 1; i <= gpGlobals->maxClients; i++)
 	{
 		CBasePlayer *pPlayer = UTIL_PlayerByIndex(i);
@@ -203,6 +204,28 @@ void CBotManager::StartFrame()
 		{
 			CBot *pBot = static_cast<CBot *>(pPlayer);
 			pBot->BotThink();
+			botCount++;
+		}
+	}
+
+	// Wii port: with many bots every command (PreThink + movement + collision against all
+	// the players + PostThink) is paid by the only CPU core, so the rate goes down.
+	// A command can be up to 100 ms long, the server does not split it (sv_pmove.c).
+	{
+		static float nextRateCheck = 0.0f;
+		if (gpGlobals->time >= nextRateCheck || gpGlobals->time + 2.0f < nextRateCheck)
+		{
+			nextRateCheck = gpGlobals->time + 0.5f;
+
+			float hz = cv_wii_bot_hz.value;
+			if (hz < 1.0f)
+				hz = (botCount <= 4) ? 30.0f : 20.0f;
+			else if (hz < 10.0f)
+				hz = 10.0f;
+			else if (hz > 60.0f)
+				hz = 60.0f;
+
+			g_flBotCommandInterval = 1.0f / hz;
 		}
 	}
 
