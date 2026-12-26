@@ -70,6 +70,8 @@ static CVAR_DEFINE_AUTO( wii_rumble, "1", FCVAR_ARCHIVE, "controller vibration s
 static CVAR_DEFINE_AUTO( wii_gun_tilt, "1", FCVAR_ARCHIVE, "weapon rolls with the Wii remote (0 = off, negative = inverted)" );
 static CVAR_DEFINE_AUTO( wii_gun_tilt_max, "55", FCVAR_ARCHIVE, "maximum weapon roll in degrees" );
 static CVAR_DEFINE_AUTO( wii_gun_pitch, "1", FCVAR_ARCHIVE, "weapon follows the remote pitch when the pointer is lost (0 = off, negative = inverted)" );
+static CVAR_DEFINE_AUTO( wii_gun_lostpitch, "0", FCVAR_ARCHIVE, "weapon follows the pitch of the remote (accelerometer) while the pointer is lost; off by default: it was added on top of the pointer and made the weapon drop" );
+static CVAR_DEFINE_AUTO( wii_gun_right, "0.4", FCVAR_ARCHIVE, "how much of wii_gun_home squeezes the weapon towards the right edge of the screen (1 = as before, 0 = same room as on the left)" );
 static CVAR_DEFINE_AUTO( wii_mouse_sens, "2", FCVAR_ARCHIVE, "USB mouse look speed" );
 static CVAR_DEFINE_AUTO( wii_mouse_invert, "0", FCVAR_ARCHIVE, "invert the USB mouse vertical look" );
 static CVAR_DEFINE_AUTO( wii_mouse_zoom, "1", FCVAR_ARCHIVE, "slow the USB mouse down when the field of view is zoomed in" );
@@ -910,6 +912,8 @@ Cvar_RegisterVariable( &wii_nunchuk_sens );
 	Cvar_RegisterVariable( &wii_gun_tilt );
 	Cvar_RegisterVariable( &wii_gun_tilt_max );
 	Cvar_RegisterVariable( &wii_gun_pitch );
+	Cvar_RegisterVariable( &wii_gun_lostpitch );
+	Cvar_RegisterVariable( &wii_gun_right );
 	Cvar_RegisterVariable( &wii_mouse_sens );
 	Cvar_RegisterVariable( &wii_mouse_invert );
 	Cvar_RegisterVariable( &wii_mouse_zoom );
@@ -2329,6 +2333,9 @@ void OGC_PlayerAssist( int player, const vec3_t eye, int self, const vec3_t aim,
 	*dpitch = ap * blend;
 }
 
+// when the IR sensor lost the bar (0 = it sees it): the weapon goes back to its rest pose
+static double ogc_ir_lost_time;
+
 static float ogc_aim_delta[2];
 
 /*
@@ -2489,6 +2496,25 @@ void OGC_ApplyPointerToViewModel( cl_entity_t *view )
     if( isnan( px ) || isinf( px ) ) px = 0.0f;
     if( isnan( py ) || isinf( py ) ) py = 0.0f;
 
+    // Pointer lost (the IR sensor does not see the bar any more): the weapon eases back to its rest
+    // pose instead of staying where the pointer left the screen or dropping with the remote
+    {
+        static float lost_w;
+        const float ldt = bound( 0.0f, (float)host.realframetime, 0.1f );
+        const qboolean lost = ogc_ir_lost_time > 0.0 && ( host.realtime - ogc_ir_lost_time ) > 0.25;
+
+        lost_w += (( lost ? 1.0f : 0.0f ) - lost_w ) * ( 1.0f - expf( -ldt * ( lost ? 5.0f : 10.0f )));
+        if( lost_w < 0.001f ) lost_w = 0.0f;
+
+        if( lost_w > 0.0f )
+        {
+            dyaw   *= 1.0f - lost_w;
+            dpitch *= 1.0f - lost_w;
+            px     *= 1.0f - lost_w;
+            py     *= 1.0f - lost_w;
+        }
+    }
+
     // filtro exponencial hacia el objetivo (wii_gun_smooth <= 0 -> sin filtro)
     if( wii_gun_smooth.value > 0.0f )
     {
@@ -2512,12 +2538,10 @@ void OGC_ApplyPointerToViewModel( cl_entity_t *view )
 
     // Aplica el offset angular al arma, con limite suave para que no salga de la pantalla
     {
-        float left = f_yaw, down = f_pitch, tx, ty;
+        float tx, ty;
 
         OGC_PointerTans( &tx, &ty );
-        CL_SplitGunLimit( &left, &down, RAD2DEG( atanf( tx )), RAD2DEG( atanf( ty )));
-        view->angles[YAW]   += left;
-        view->angles[PITCH] -= down;
+        CL_SplitGunAim( view, f_yaw, f_pitch, RAD2DEG( atanf( tx )), RAD2DEG( atanf( ty )));
     }
     view->angles[PITCH] += tpitch;
 
@@ -2620,6 +2644,7 @@ void OGC_PointerMove( float *pitch, float *yaw )
     if( data && data->ir.valid )
     {
         ir_lost_frames = 0;
+        ogc_ir_lost_time = 0.0;
 
         // Log de datos crudos del IR (cada ~1 segundo)
         if( wii_showinput.value )
@@ -2665,6 +2690,8 @@ void OGC_PointerMove( float *pitch, float *yaw )
         qboolean hx, hy;
 
         ir_lost_frames++;
+        if( ogc_ir_lost_time <= 0.0 )
+            ogc_ir_lost_time = host.realtime + 0.0001;
         if( wii_showinput.value && ( ir_lost_frames % 30 ) == 1 )
             Con_Printf( "^1[IR]^7 PERDIDO frame=%d\n", ir_lost_frames );
 
@@ -2768,10 +2795,10 @@ static void OGC_RemoteTiltEx( int chan, qboolean usable, float *f_roll_p, float 
 			if( fabsf( r ) < 3.0f ) r = 0.0f; else r -= r > 0.0f ? 3.0f : -3.0f;
 			t_roll = bound( -lim, r * wii_gun_tilt.value, lim );
 
-			if( !data->ir.valid && wii_gun_pitch.value != 0.0f )
+			if( !data->ir.valid && wii_gun_lostpitch.value != 0.0f )
 			{
 				if( fabsf( p ) < 3.0f ) p = 0.0f; else p -= p > 0.0f ? 3.0f : -3.0f;
-				t_pitch = bound( -lim, p * wii_gun_pitch.value, lim );
+				t_pitch = bound( -lim, p * wii_gun_lostpitch.value, lim );
 			}
 
 			if( wii_showinput.value )

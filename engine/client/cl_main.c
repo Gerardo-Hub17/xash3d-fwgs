@@ -768,6 +768,16 @@ static void CL_UpdateClientData( void )
 		cdat.viewangles[YAW] += aim_dy;
 		cdat.viewangles[PITCH] += aim_dp;
 	}
+
+	{
+		// the client dll gets camera + pointer offset; the radar needs the camera alone
+		static convar_t *cl_wii_aim_dyaw;
+
+		if( !cl_wii_aim_dyaw )
+			cl_wii_aim_dyaw = Cvar_Get( "_wii_aim_dyaw", "0", 0, "yaw offset of the Wii pointer over the camera (internal)" );
+
+		Cvar_DirectSetValue( cl_wii_aim_dyaw, aim_dy );
+	}
 #endif
 
 	if( clgame.dllFuncs.pfnUpdateClientData( &cdat, cl.time ))

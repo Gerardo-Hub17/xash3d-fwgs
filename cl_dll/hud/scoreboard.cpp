@@ -618,6 +618,16 @@ int CHudScoreboard :: MsgFunc_TeamInfo( const char *pszName, int iSize, void *pb
 
 		strncpy( g_PlayerExtraInfo[cl].teamname, teamName, MAX_TEAM_NAME );
 		g_PlayerExtraInfo[cl].teamnumber = teamNumber;
+
+		{
+			static int s_iTeamLogs = 0;
+
+			if( s_iTeamLogs < 40 )
+			{
+				s_iTeamLogs++;
+				gEngfuncs.Con_Printf( "[TEAM] TeamInfo jugador=%d equipo='%s' -> %d\n", (int)cl, teamName, teamNumber );
+			}
+		}
 	}
 
 	// rebuild the list of teams

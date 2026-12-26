@@ -77,6 +77,45 @@ static byte	r_RadarFlippedT[8][8] =
 
 static byte	data2D[BLOCK_SIZE_MAX*4];	// intermediate texbuffer
 
+// When did the last Radar message of each player arrive. The server only sends that message to
+// the players of the same team, so a player that has sent one is a teammate even if the TeamInfo
+// of the game did not leave a usable team number in g_PlayerExtraInfo.
+static float s_flRadarMsgTime[MAX_PLAYERS + 1];
+static int   s_iRadarMsgCount;
+
+// team guessed from the player model, a fallback when the TeamInfo message did not arrive
+static int   s_iRadarModelTeam[MAX_PLAYERS + 1];
+static float s_flRadarNextModelScan;
+
+static int Radar_TeamFromModel( const char *model )
+{
+	static const char *const terror[] = { "terror", "leet", "arctic", "guerilla", "militia" };
+	static const char *const ct[] = { "urban", "gsg9", "sas", "gign", "spetsnaz", "vip" };
+
+	if( !model || !model[0] )
+		return 0;
+
+	for( size_t i = 0; i < sizeof( terror ) / sizeof( terror[0] ); i++ )
+		if( !stricmp( model, terror[i] ))
+			return TEAM_TERRORIST;
+
+	for( size_t i = 0; i < sizeof( ct ) / sizeof( ct[0] ); i++ )
+		if( !stricmp( model, ct[i] ))
+			return TEAM_CT;
+
+	return 0;
+}
+
+static int Radar_TeamOf( int i )
+{
+	const int t = g_PlayerExtraInfo[i].teamnumber;
+
+	if( t == TEAM_TERRORIST || t == TEAM_CT )
+		return t;
+
+	return s_iRadarModelTeam[i];
+}
+
 int CHudRadar::Init()
 {
 	HOOK_MESSAGE( gHUD.m_Radar, Radar );
@@ -181,6 +220,11 @@ void CHudRadar::InitHUDData( void )
 {
 	UserCmd_ShowRadar();
 	Reset();
+
+	memset( s_flRadarMsgTime, 0, sizeof( s_flRadarMsgTime ));
+	memset( s_iRadarModelTeam, 0, sizeof( s_iRadarModelTeam ));
+	s_flRadarNextModelScan = 0.0f;
+	s_iRadarMsgCount = 0;
 }
 
 int CHudRadar::VidInit(void)
@@ -215,6 +259,16 @@ int CHudRadar::MsgFunc_Radar(const char *pszName,  int iSize, void *pbuf )
 	g_PlayerExtraInfo[index].origin.x = reader.ReadCoord();
 	g_PlayerExtraInfo[index].origin.y = reader.ReadCoord();
 	g_PlayerExtraInfo[index].origin.z = reader.ReadCoord();
+
+	s_flRadarMsgTime[index] = max( gHUD.m_flTime, 0.001f );
+
+	if( s_iRadarMsgCount < 12 )
+	{
+		s_iRadarMsgCount++;
+		gEngfuncs.Con_Printf( "[RADAR] msg #%d player=%d origin=(%.0f %.0f %.0f)\n", s_iRadarMsgCount, index,
+			g_PlayerExtraInfo[index].origin.x, g_PlayerExtraInfo[index].origin.y, g_PlayerExtraInfo[index].origin.z );
+	}
+
 	return 1;
 }
 
@@ -293,28 +347,44 @@ int CHudRadar::Draw(float flTime)
 	if( localEnt && localEnt->index >= 1 && localEnt->index <= MAX_PLAYERS )
 		gHUD.m_Scoreboard.m_iPlayerNum = localEnt->index;
 
-	// The angles that HUD_UpdateClientData receives include the offset of the Wii pointer: the dots
-	// moved when the pointer went to the sides although the view did not turn. The radar turns with
-	// the real view of the camera.
+	const int iLocal = gHUD.m_Scoreboard.m_iPlayerNum;
+
+	// The angles that the client dll receives (HUD_UpdateClientData and GetViewAngles) already carry
+	// the offset of the Wii pointer: the dots turned when the pointer went to the sides although the
+	// view did not. The engine publishes that offset and the radar takes it back out, so it turns
+	// with the camera.
 	Vector radarAngles = gHUD.m_vecAngles;
+	radarAngles.y -= gEngfuncs.pfnGetCvarFloat( "_wii_aim_dyaw" );
+
+	// team guessed from the model of each player (once a second)
+	if( flTime >= s_flRadarNextModelScan )
 	{
-		vec3_t va;
-		gEngfuncs.GetViewAngles( va );
-		radarAngles = Vector( va[0], va[1], va[2] );
+		s_flRadarNextModelScan = flTime + 1.0f;
+
+		for( int i = 1; i <= MAX_PLAYERS; i++ )
+		{
+			hud_player_info_t info;
+
+			memset( &info, 0, sizeof( info ));
+			GetPlayerInfo( i, &info );
+			s_iRadarModelTeam[i] = ( info.name && info.name[0] ) ? Radar_TeamFromModel( info.model ) : 0;
+		}
 	}
 
-	int iTeamNumber = g_PlayerExtraInfo[ gHUD.m_Scoreboard.m_iPlayerNum ].teamnumber;
+	const int iLocalTeam = Radar_TeamOf( iLocal );
 	int r, g, b;
 	static float s_flNextRadarLog = 0.0f;
 	static int s_iRadarLogs = 0;
-	const bool bRadarLog = s_iRadarLogs < 24 && flTime >= s_flNextRadarLog;
+	const bool bRadarLog = s_iRadarLogs < 8 && flTime >= s_flNextRadarLog;
+	int nDrawn = 0, nSkipTeam = 0, nSkipDead = 0, nSkipFlash = 0, nSkipNoPos = 0;
 
 	if( bRadarLog )
 	{
-		s_flNextRadarLog = flTime + 4.0f;
+		s_flNextRadarLog = flTime + 6.0f;
 		s_iRadarLogs++;
-		gEngfuncs.Con_Printf( "[RADAR] local=%d team=%d origin=(%.0f %.0f %.0f) yaw=%.0f hudyaw=%.0f radius=%.0f scale=%.2f render=%d\n",
-			gHUD.m_Scoreboard.m_iPlayerNum, iTeamNumber, gHUD.m_vecOrigin.x, gHUD.m_vecOrigin.y, gHUD.m_vecOrigin.z,
+		gEngfuncs.Con_Printf( "[RADAR] local=%d team=%d(info %d model %d) origin=(%.0f %.0f %.0f) yaw=%.0f hudyaw=%.0f radius=%.0f scale=%.2f render=%d\n",
+			iLocal, iLocalTeam, g_PlayerExtraInfo[iLocal].teamnumber, s_iRadarModelTeam[iLocal],
+			gHUD.m_vecOrigin.x, gHUD.m_vecOrigin.y, gHUD.m_vecOrigin.z,
 			radarAngles.y, gHUD.m_vecAngles.y, iMaxRadius, gHUD.m_flScale, bUseRenderAPI ? 1 : 0 );
 	}
 
@@ -336,20 +406,42 @@ int CHudRadar::Draw(float flTime)
 		gEngfuncs.pTriAPI->Brightness( 1 );
 	}
 
-	for(int i = 0; i < 33; i++)
+	for(int i = 1; i < 33; i++)
 	{
+		const int iTeam = Radar_TeamOf( i );
+		const bool bHasMsg = s_flRadarMsgTime[i] > 0.0f;
+
 		// skip local player and dead players
-		if( i == gHUD.m_Scoreboard.m_iPlayerNum || g_PlayerExtraInfo[i].dead )
+		if( i == iLocal )
 			continue;
 
-		// skip non-teammates
-		if( g_PlayerExtraInfo[i].teamnumber != iTeamNumber )
+		if( g_PlayerExtraInfo[i].dead )
+		{
+			nSkipDead++;
 			continue;
+		}
+
+		// skip non-teammates. With both teams known they decide; when one of them is unknown the
+		// Radar message decides (the server only sends it to the teammates)
+		const bool bFriend = ( iLocalTeam && iTeam ) ? ( iTeam == iLocalTeam ) : bHasMsg;
+
+		if( bRadarLog && ( g_PlayerInfoList[i].name || g_PlayerExtraInfo[i].teamnumber || bHasMsg ))
+			gEngfuncs.Con_Printf( "[RADAR]  #%d team=%d(info %d model %d) msg=%d dead=%d friend=%d\n", i, iTeam,
+				g_PlayerExtraInfo[i].teamnumber, s_iRadarModelTeam[i], bHasMsg ? 1 : 0, g_PlayerExtraInfo[i].dead ? 1 : 0, bFriend ? 1 : 0 );
+
+		if( !bFriend )
+		{
+			nSkipTeam++;
+			continue;
+		}
 
 		// decide should player draw at this time. For flashing.
 		// Always true for non-flashing players
 		if( !FlashTime( flTime, &g_PlayerExtraInfo[i]) )
+		{
+			nSkipFlash++;
 			continue;
+		}
 
 		// player with C4 or VIP must be red
 		if( g_PlayerExtraInfo[i].has_c4 || g_PlayerExtraInfo[i].vip )
@@ -377,6 +469,13 @@ int CHudRadar::Draw(float flTime)
 			fromEntity = true;
 		}
 
+		// no position at all (no message yet and not in view): a dot at the map origin would lie
+		if( !fromEntity && !bHasMsg )
+		{
+			nSkipNoPos++;
+			continue;
+		}
+
 		// calc radar position
 		Vector pos = WorldToRadar(gHUD.m_vecOrigin, origin, radarAngles);
 
@@ -385,10 +484,15 @@ int CHudRadar::Draw(float flTime)
 				origin.x, origin.y, origin.z, pos.x, pos.y, pos.z );
 
 		DrawZAxis( pos, r, g, b, 255 );
+		nDrawn++;
 	}
 
+	if( bRadarLog )
+		gEngfuncs.Con_Printf( "[RADAR] dibujados=%d descartados: equipo=%d muerto=%d parpadeo=%d sin_posicion=%d msgs=%d\n",
+			nDrawn, nSkipTeam, nSkipDead, nSkipFlash, nSkipNoPos, s_iRadarMsgCount );
+
 	// Terrorist specific code( C4 Bomb )
-	if( g_PlayerExtraInfo[gHUD.m_Scoreboard.m_iPlayerNum].teamnumber == TEAM_TERRORIST )
+	if( iLocalTeam == TEAM_TERRORIST )
 	{
 		if ( !g_PlayerExtraInfo[33].dead &&
 			 g_PlayerExtraInfo[33].radarflashes &&
@@ -406,7 +510,7 @@ int CHudRadar::Draw(float flTime)
 		}
 	}
 	// Counter-Terrorist specific code( hostages )
-	else if( g_PlayerExtraInfo[gHUD.m_Scoreboard.m_iPlayerNum].teamnumber == TEAM_CT )
+	else if( iLocalTeam == TEAM_CT )
 	{
 		// draw hostages for CT
 		for( int i = 1; i <= MAX_HOSTAGES; i++ )

@@ -570,6 +570,25 @@ static float CL_SplitCvar( const char *name, float def )
 
 /*
 =============
+CL_SplitSoftLimit
+
+Follows x untouched up to 70% of lim and only then bends it towards lim. A plain tanh
+bent it from the start, so near the screen edge the weapon hardly moved any more.
+=============
+*/
+static float CL_SplitSoftLimit( float x, float lim )
+{
+	const float knee = lim * 0.7f;
+	const float a = fabsf( x );
+
+	if( a <= knee )
+		return x;
+
+	return ( x < 0.0f ? -1.0f : 1.0f ) * ( knee + ( lim - knee ) * tanhf(( a - knee ) / ( lim - knee )));
+}
+
+/*
+=============
 CL_SplitGunLimit
 
 The weapon follows the pointer by rotating about the eye, and it already sits low
@@ -589,13 +608,72 @@ void CL_SplitGunLimit( float *left, float *down, float halfx, float halfy )
 	if( edge <= 0.0f || halfx <= 0.0f || halfy <= 0.0f )
 		return;
 
-	// it rests to the right, so there is more room to the left
-	lim = halfx * bound( 0.1f, edge + ( *left >= 0.0f ? home : -home ), 2.0f );
-	*left = lim * tanhf( *left / lim );
+	// it rests to the right, so there is more room to the left; towards the right the squeeze
+	// is only a part of it (wii_gun_right), or the weapon stopped half way when aiming there
+	lim = halfx * bound( 0.1f, edge + ( *left >= 0.0f ? home : -home * bound( 0.0f, CL_SplitCvar( "wii_gun_right", 0.4f ), 1.0f )), 2.0f );
+	*left = CL_SplitSoftLimit( *left, lim );
 
 	// and it rests low, so there is more room upwards
 	lim = halfy * bound( 0.1f, edge + ( *down >= 0.0f ? -home * 1.3f : home * 1.3f ), 2.0f );
-	*down = lim * tanhf( *down / lim );
+	*down = CL_SplitSoftLimit( *down, lim );
+}
+
+/*
+=============
+CL_SplitGunAim
+
+Points the weapon where the pointer is, always, while its place on the screen is
+held by CL_SplitGunLimit (so it never leaves the picture). The angles (left, down,
+degrees) are applied in full; the part the limit took off would have moved the gun
+across the screen, so it is undone by moving the weapon back along the way: the
+gun turns about its own middle (wii_gun_pivot: forward, left, up in its model
+space) and ends up pointing at the pointer without sliding off. wii_gun_aim 0
+brings back the old behaviour of just stopping the gun short.
+=============
+*/
+void CL_SplitGunAim( cl_entity_t *view, float left, float down, float halfx, float halfy )
+{
+	const float aim = bound( 0.0f, CL_SplitCvar( "wii_gun_aim", 1.0f ), 1.0f );
+	float ll = left, ld = down, fl, fd;
+	vec3_t pivot = { 16.0f, -6.0f, -6.0f };
+	vec3_t al, af, pl, pf;
+	matrix3x4 ml, mf;
+	convar_t *cv;
+
+	CL_SplitGunLimit( &ll, &ld, halfx, halfy );
+
+	fl = ll + ( left - ll ) * aim;
+	fd = ld + ( down - ld ) * aim;
+
+	if(( cv = Cvar_FindVar( "wii_gun_pivot" )) != NULL && cv->string )
+	{
+		float px, py, pz;
+
+		if( sscanf( cv->string, "%f %f %f", &px, &py, &pz ) == 3 )
+			VectorSet( pivot, px, py, pz );
+	}
+
+	// where the middle of the gun is with the limited angles, and with the full ones.
+	// The renderer flips the pitch of a model when it builds its matrix, so do the same.
+	VectorSet( al, view->angles[PITCH] - ld, view->angles[YAW] + ll, view->angles[ROLL] );
+	VectorSet( af, view->angles[PITCH] - fd, view->angles[YAW] + fl, view->angles[ROLL] );
+
+	if( !FBitSet( host.features, ENGINE_COMPENSATE_QUAKE_BUG ))
+	{
+		al[PITCH] = -al[PITCH];
+		af[PITCH] = -af[PITCH];
+	}
+
+	Matrix3x4_CreateFromEntity( ml, al, vec3_origin, 1.0f );
+	Matrix3x4_CreateFromEntity( mf, af, vec3_origin, 1.0f );
+	Matrix3x4_VectorTransform( ml, pivot, pl );
+	Matrix3x4_VectorTransform( mf, pivot, pf );
+
+	view->angles[YAW]   += fl;
+	view->angles[PITCH] -= fd;
+
+	VectorAdd( view->origin, pl, view->origin );
+	VectorSubtract( view->origin, pf, view->origin );
 }
 
 /*
