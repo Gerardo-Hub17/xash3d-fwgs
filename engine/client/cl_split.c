@@ -684,6 +684,25 @@ static float CL_SplitCvar( const char *name, float def )
 
 /*
 =============
+CL_SplitSoftLimit
+
+Follows x untouched up to 70% of lim and only then bends it towards lim. A plain tanh
+bent it from the start, so near the screen edge the weapon hardly moved any more.
+=============
+*/
+static float CL_SplitSoftLimit( float x, float lim )
+{
+	const float knee = lim * 0.7f;
+	const float a = fabsf( x );
+
+	if( a <= knee )
+		return x;
+
+	return ( x < 0.0f ? -1.0f : 1.0f ) * ( knee + ( lim - knee ) * tanhf(( a - knee ) / ( lim - knee )));
+}
+
+/*
+=============
 CL_SplitGunLimit
 
 The weapon follows the pointer by rotating about the eye, and it already sits low
@@ -703,13 +722,14 @@ void CL_SplitGunLimit( float *left, float *down, float halfx, float halfy )
 	if( edge <= 0.0f || halfx <= 0.0f || halfy <= 0.0f )
 		return;
 
-	// it rests to the right, so there is more room to the left
-	lim = halfx * bound( 0.1f, edge + ( *left >= 0.0f ? home : -home ), 2.0f );
-	*left = lim * tanhf( *left / lim );
+	// it rests to the right, so there is more room to the left; towards the right the squeeze
+	// is only a part of it (wii_gun_right), or the weapon stopped half way when aiming there
+	lim = halfx * bound( 0.1f, edge + ( *left >= 0.0f ? home : -home * bound( 0.0f, CL_SplitCvar( "wii_gun_right", 0.4f ), 1.0f )), 2.0f );
+	*left = CL_SplitSoftLimit( *left, lim );
 
 	// and it rests low, so there is more room upwards
 	lim = halfy * bound( 0.1f, edge + ( *down >= 0.0f ? -home * 1.3f : home * 1.3f ), 2.0f );
-	*down = lim * tanhf( *down / lim );
+	*down = CL_SplitSoftLimit( *down, lim );
 }
 
 /*
