@@ -44,8 +44,9 @@ int main( int argc, char **argv )
 {
 #if XASH_OGC
     // consola de depuracion antes que nada, por si algo falla al arrancar
-    OGC_EarlyInit();
+    // argv[0] primero: EarlyInit monta FAT y necesita saber si se lanzo desde usb:/
     OGC_SetArgv0(( argc > 0 && argv ) ? argv[0] : NULL );
+    OGC_EarlyInit();
 #endif
 
 #if XASH_PSVITA

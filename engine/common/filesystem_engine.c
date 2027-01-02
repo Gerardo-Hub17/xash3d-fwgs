@@ -30,6 +30,7 @@ GNU General Public License for more details.
 #if XASH_OGC
 #include <fat.h>
 #include <ogc/usbstorage.h>
+#include <sdcard/wiisd_io.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -358,6 +359,50 @@ const char *OGC_BaseDir( void )
 	return ogc_basedir;
 }
 
+static qboolean OGC_StartedFromUsb( void )
+{
+	return ogc_argv0 && !Q_strnicmp( ogc_argv0, "usb", 3 );
+}
+
+#ifndef DEFAULT_SECTORS_PAGE
+#define DEFAULT_SECTORS_PAGE 8
+#endif
+
+static qboolean ogc_fat_sd_only;
+
+/*
+==================
+OGC_FatStart
+
+Monta libfat una sola vez. fatInit monta TODOS los dispositivos, el disco USB incluido, y eso
+arranca el driver de almacenamiento USB de libogc aunque el juego este en la SD. Ese driver
+comparte IOS con el teclado y el raton USB (KEYBOARD_Init y MOUSE_Init abren cada dispositivo) y
+con las lecturas de la SD: con un disco USB enchufado el juego se cerraba durante las cargas.
+Con el juego en la SD solo se monta la SD. El USB solo se monta si se lanzo desde usb:/ o si los
+datos no estan en la SD (OGC_MountSD). No escribe en el log: lo llama el propio log.
+==================
+*/
+int OGC_FatStart( void )
+{
+	static int started = -1;
+
+	if( started < 0 )
+	{
+		started = 0;
+
+		if( !OGC_StartedFromUsb( ) && fatMount( "sd", &__io_wiisd, 0, 32, DEFAULT_SECTORS_PAGE ))
+		{
+			ogc_fat_sd_only = true;
+			chdir( "sd:/" );
+			started = 1;
+		}
+		else
+			started = fatInit( 32, true ) ? 1 : 0; // cache grande, ver sys_debuglog.c
+	}
+
+	return started;
+}
+
 static qboolean OGC_IsDir( const char *path )
 {
 	struct stat st;
@@ -400,7 +445,9 @@ qboolean OGC_MountSD( void )
         const char *second = from_usb ? "sd" : "usb";
         int tries;
 
-        mounted = fatInit( 32, true ) ? 1 : 0; // cache grande, ver sys_debuglog.c
+        mounted = OGC_FatStart() ? 1 : 0;
+        OGC_DebugPrint( "[fs] libfat: %s\n", ogc_fat_sd_only ?
+            "solo la SD (el disco USB no se monta mientras el juego este en la SD)" : "todos los dispositivos" );
 
         if( !OGC_FindBase( first, second ))
         {

@@ -10,6 +10,9 @@
 
 static FILE *g_log_fp = NULL;
 
+/* filesystem_engine.c: monta libfat una sola vez (solo la SD si el juego esta en ella) */
+extern int OGC_FatStart( void );
+
 static void OGC_DebugOpen(void)
 {
     static int fat_done;
@@ -33,7 +36,7 @@ static void OGC_DebugOpen(void)
     if (!fat_done)
     {
         fat_done = 1;
-        fatInit( 32, true );
+        OGC_FatStart();
     }
 
     g_log_fp = fopen("sd:/xash_debug.log", "w");

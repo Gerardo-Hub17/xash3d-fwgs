@@ -24,6 +24,7 @@ GNU General Public License for more details.
 #include <ogc/conf.h>
 #include <ogc/ios.h>
 #include <ogc/usb.h>
+#include <sys/stat.h>
 #include <ogc/usbmouse.h>
 #include <wiikeyboard/keyboard.h>
 
@@ -3142,9 +3143,23 @@ conectar, se reinicia el driver de libogc para que lo busque.
 // vuelve al Homebrew Channel. En ese caso solo se lista, no se toca nada.
 static qboolean OGC_StorageOnUsb( void )
 {
+	static double next;
+	static qboolean mounted;
 	const char *base = OGC_BaseDir();
+	struct stat st;
 
-	return base != NULL && ( base[0] == 'u' || base[0] == 'U' );
+	if( base != NULL && ( base[0] == 'u' || base[0] == 'U' ))
+		return true;
+
+	// el juego esta en la SD pero libfat tiene el disco USB montado (se lanzo desde usb:/): el
+	// driver de almacenamiento ya lo usa, abrirlo desde aqui tiene el mismo problema
+	if( host.realtime >= next )
+	{
+		next = host.realtime + 5.0;
+		mounted = stat( "usb:/", &st ) == 0;
+	}
+
+	return mounted;
 }
 
 // recorre los dispositivos USB. dump imprime lo que hay; si open es falso solo
