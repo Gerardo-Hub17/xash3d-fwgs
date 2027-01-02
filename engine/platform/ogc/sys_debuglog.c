@@ -10,6 +10,9 @@
 
 static FILE *g_log_fp = NULL;
 
+/* filesystem_engine.c: monta libfat una sola vez (solo la SD si el juego esta en ella) */
+extern int OGC_FatStart( void );
+
 static void OGC_DebugOpen(void)
 {
     if (g_log_fp) return;
@@ -18,7 +21,7 @@ static void OGC_DebugOpen(void)
        Cache de libfat de 32 paginas (~128 KB, antes 4 paginas): con la
        cache por defecto las lecturas grandes (texturas, modelos) expulsan los
        directorios y cada busqueda de archivo vuelve a leerlos de la SD. */
-    fatInit( 32, true );
+    OGC_FatStart();
 
     g_log_fp = fopen("sd:/xash_debug.log", "w");
     if (!g_log_fp) g_log_fp = fopen("usb:/xash_debug.log", "w");
